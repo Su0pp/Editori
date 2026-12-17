@@ -29,19 +29,21 @@ Popup {
     function openWith(prefix) {
         languagePicker = false
         resultsFor = "\u0000"
-        input.text = prefix
+        field.text = prefix
         open()
+        field.input.forceActiveFocus()
         refresh()
     }
     function openLanguages() {
         languagePicker = true
-        input.text = ""
+        field.text = ""
         open()
+        field.input.forceActiveFocus()
         refresh()
     }
 
     function refresh() {
-        const t = input.text
+        const t = field.text
         if (languagePicker) {
             mode = "language"
             const langs = Workspace.languages()
@@ -102,51 +104,21 @@ Popup {
 
     contentItem: Column {
         spacing: 6
-        Rectangle {
+        PillField {
+            id: field
             width: parent.width
             height: 48
-            radius: 24
-            color: Theme.panel
-            Row {
-                anchors.fill: parent
-                anchors.leftMargin: 16
-                anchors.rightMargin: 16
-                spacing: 12
-                SvgIcon {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 18; height: 18
-                    path: root.mode === "commands" ? Icons.bolt : root.mode === "line" ? Icons.hash
-                        : root.mode === "language" ? Icons.code : Icons.search
-                    color: Theme.blue
-                }
-                TextInput {
-                    id: input
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - 40
-                    color: Theme.fg
-                    selectionColor: "#2e3c64"
-                    selectedTextColor: Theme.fg
-                    font.family: Theme.uiFont
-                    font.pixelSize: 15
-                    focus: true
-                    clip: true
-                    onTextChanged: root.refresh()
-                    Text {
-                        visible: !input.text
-                        text: root.languagePicker ? "Select a language mode" : "Search files by name   ·   > commands   ·   : line"
-                        color: Theme.comment
-                        font: input.font
-                    }
-                    Keys.onUpPressed: list.decrementCurrentIndex()
-                    Keys.onDownPressed: list.incrementCurrentIndex()
-                    Keys.onPressed: (e) => {
-                        if (e.key === Qt.Key_PageDown) { list.currentIndex = Math.min(list.count - 1, list.currentIndex + 8); e.accepted = true }
-                        else if (e.key === Qt.Key_PageUp) { list.currentIndex = Math.max(0, list.currentIndex - 8); e.accepted = true }
-                    }
-                    Keys.onReturnPressed: root.accept(list.currentIndex)
-                    Keys.onEnterPressed: root.accept(list.currentIndex)
-                }
-            }
+            fontSize: 15
+            icon: root.mode === "commands" ? Icons.bolt : root.mode === "line" ? Icons.hash
+                : root.mode === "language" ? Icons.code : Icons.search
+            placeholder: root.languagePicker ? "Select a language mode" : "Search files by name   ·   > commands   ·   : line"
+            onTextChanged: root.refresh()
+            onUpPressed: list.decrementCurrentIndex()
+            onDownPressed: list.incrementCurrentIndex()
+            onPageDownPressed: list.currentIndex = Math.min(list.count - 1, list.currentIndex + 8)
+            onPageUpPressed: list.currentIndex = Math.max(0, list.currentIndex - 8)
+            onAccepted: root.accept(list.currentIndex)
+            onEscapePressed: root.close()
         }
         ListView {
             id: list

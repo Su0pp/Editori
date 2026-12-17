@@ -3,6 +3,7 @@
 #include "editorgroup.h"
 #include "fileindex.h"
 #include "fuzzy.h"
+#include "projectsearch.h"
 #include "highlighter.h"
 #include "openfile.h"
 #include <KSyntaxHighlighting/Definition>
@@ -14,10 +15,14 @@
 
 Workspace::Workspace(QObject *parent)
     : QObject(parent), m_tree(new FileTreeModel(this)), m_index(new FileIndex(this)),
-      m_groupModel(new GroupListModel(&m_groups, this))
+      m_search(new ProjectSearch(this)), m_groupModel(new GroupListModel(&m_groups, this))
 {
+    m_search->setOpenFiles([this] { return m_files; });
     connect(m_tree, &FileTreeModel::rootPathChanged, this, &Workspace::rootChanged);
-    connect(m_tree, &FileTreeModel::rootPathChanged, this, [this] { m_index->setRoot(rootPath()); });
+    connect(m_tree, &FileTreeModel::rootPathChanged, this, [this] {
+        m_index->setRoot(rootPath());
+        m_search->setRoot(rootPath());
+    });
     createGroup(0);
 }
 
@@ -34,6 +39,7 @@ QVariantList Workspace::groupsVariant() const
 
 QObject *Workspace::fileIndex() const { return m_index; }
 QObject *Workspace::groupsModel() const { return m_groupModel; }
+QObject *Workspace::projectSearch() const { return m_search; }
 
 QVariantList Workspace::fuzzyFilter(const QStringList &items, const QString &query) const
 {

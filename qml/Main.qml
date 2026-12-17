@@ -52,6 +52,15 @@ ApplicationWindow {
         unsaved.onDiscard = () => { Workspace.closeTab(g, Workspace.groups[g].indexOf(f)); Qt.callLater(focusActive) }
         unsaved.open()
     }
+    function openAt(path, line, col, length) {
+        if (!Workspace.openFile(path, true)) return
+        Qt.callLater(() => { if (activeView) { activeView.selectRange(line, col, length); activeView.forceActiveFocus() } })
+    }
+    function findInFiles() {
+        win.sidebarShown = true
+        sidebar.showSearch(activeView ? activeView.singleLineSelection() : "")
+    }
+
     function closeCurrentTab() {
         const g = Workspace.activeGroup
         if (g && g.currentIndex >= 0) closeTab(Workspace.activeGroupIndex, g.currentIndex)
@@ -82,6 +91,12 @@ ApplicationWindow {
     readonly property var commands: [
         { title: "Go to File…", keys: "Ctrl+P", run: () => quickOpen.openWith("") },
         { title: "Go to Line…", keys: "Ctrl+G", run: () => quickOpen.openWith(":") },
+        { title: "Find", keys: "Ctrl+F", run: () => { if (activePanel) activePanel.openFind(false) } },
+        { title: "Replace", keys: "Ctrl+H", run: () => { if (activePanel) activePanel.openFind(true) } },
+        { title: "Find Next", keys: "F3", run: () => { if (activePanel) activePanel.findNext() } },
+        { title: "Find Previous", keys: "Shift+F3", run: () => { if (activePanel) activePanel.findPrevious() } },
+        { title: "Search: Find in Files", keys: "Ctrl+Shift+F", run: () => findInFiles() },
+        { title: "View: Show Files", keys: "Ctrl+Shift+E", run: () => { win.sidebarShown = true; sidebar.showFiles() } },
         { title: "File: New File", keys: "Ctrl+N", run: () => Workspace.newFile() },
         { title: "File: Open Folder…", keys: "Ctrl+O", run: () => folderDialog.open() },
         { title: "File: Save", keys: "Ctrl+S", run: () => save(Workspace.currentFile) },
@@ -122,6 +137,12 @@ ApplicationWindow {
     Shortcut { sequence: "F1"; onActivated: quickOpen.openWith(">") }
     Shortcut { sequence: "Ctrl+G"; onActivated: quickOpen.openWith(":") }
     Shortcut { sequence: "Ctrl+O"; onActivated: folderDialog.open() }
+    Shortcut { sequence: "Ctrl+F"; onActivated: if (activePanel) activePanel.openFind(false) }
+    Shortcut { sequence: "Ctrl+H"; onActivated: if (activePanel) activePanel.openFind(true) }
+    Shortcut { sequence: "F3"; onActivated: if (activePanel) activePanel.findNext() }
+    Shortcut { sequence: "Shift+F3"; onActivated: if (activePanel) activePanel.findPrevious() }
+    Shortcut { sequence: "Ctrl+Shift+F"; onActivated: findInFiles() }
+    Shortcut { sequence: "Ctrl+Shift+E"; onActivated: { win.sidebarShown = true; sidebar.showFiles() } }
     Shortcut { sequence: "Ctrl+N"; onActivated: Workspace.newFile() }
     Shortcut { sequence: "Ctrl+S"; onActivated: save(Workspace.currentFile) }
     Shortcut { sequence: "Ctrl+Shift+S"; onActivated: saveAs(Workspace.currentFile) }
@@ -196,6 +217,7 @@ ApplicationWindow {
             Behavior on width { enabled: !resizeHandle.pressed; NumberAnimation { duration: Theme.durMed; easing.type: Easing.OutCubic } }
             Behavior on opacity { NumberAnimation { duration: Theme.durFast } }
             onOpenRequested: (path, preview) => Workspace.openFile(path, preview)
+            onOpenMatch: (path, line, col, length) => win.openAt(path, line, col, length)
             onOpenFolderRequested: folderDialog.open()
         }
         MouseArea {

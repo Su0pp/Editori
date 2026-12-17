@@ -1,4 +1,5 @@
 #include "document.h"
+#include "textsearch.h"
 #include <QDateTime>
 #include <algorithm>
 
@@ -566,6 +567,16 @@ void Document::del()
         if (c.hasSelection()) return Edit{c.start(), c.end(), QString()};
         return Edit{c.pos, nextCharPos(c.pos), QString()};
     }, KindDelete);
+}
+
+void Document::replaceRanges(const QVector<TextRange> &ranges, const QStringList &texts)
+{
+    QVector<Edit> edits;
+    edits.reserve(ranges.size());
+    for (int i = 0; i < ranges.size() && i < texts.size(); ++i)
+        edits.append(Edit{ranges.at(i).a, ranges.at(i).b, texts.at(i)});
+    m_breakMerge = true;
+    applyRaw(edits, KindOther);
 }
 
 void Document::deleteSelections()

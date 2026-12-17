@@ -6,6 +6,71 @@ Rectangle {
     id: root
     signal openRequested(string path, bool preview)
     signal openFolderRequested()
+    signal openMatch(string path, int line, int col, int length)
+    property string view: "files"
+    function showSearch(prefill) { view = "search"; Qt.callLater(() => searchView.focusQuery(prefill)) }
+    function showFiles() { view = "files" }
+
+    // Files | Search switcher (M3 segmented pill)
+    Rectangle {
+        id: switcher
+        anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
+        height: 38
+        radius: 19
+        color: Theme.surface
+        Rectangle {
+            id: thumb
+            width: (switcher.width - 8) / 2
+            height: switcher.height - 8
+            y: 4
+            x: root.view === "files" ? 4 : switcher.width / 2
+            radius: height / 2
+            color: Theme.tint(Theme.blue, 0.18)
+            Behavior on x { NumberAnimation { duration: Theme.durMed; easing.type: Easing.OutBack } }
+        }
+        Row {
+            anchors.fill: parent
+            anchors.margins: 4
+            Repeater {
+                model: [["files", "Files", Icons.folder], ["search", "Search", Icons.search]]
+                delegate: Item {
+                    required property var modelData
+                    width: (switcher.width - 8) / 2
+                    height: switcher.height - 8
+                    Row {
+                        anchors.centerIn: parent
+                        spacing: 7
+                        SvgIcon {
+                            width: 15; height: 15
+                            anchors.verticalCenter: parent.verticalCenter
+                            path: modelData[2]
+                            color: root.view === modelData[0] ? Theme.blue : Theme.muted
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: modelData[1]
+                            color: root.view === modelData[0] ? Theme.blue : Theme.muted
+                            font.family: Theme.uiFont
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: modelData[0] === "search" ? root.showSearch("") : root.showFiles()
+                    }
+                }
+            }
+        }
+    }
+
+    SearchView {
+        id: searchView
+        visible: root.view === "search"
+        anchors { left: parent.left; right: parent.right; top: switcher.bottom; bottom: parent.bottom; topMargin: 10; bottomMargin: 10 }
+        onOpenMatch: (path, line, col, length) => root.openMatch(path, line, col, length)
+    }
     radius: Theme.radiusPanel
     color: Theme.panel
     clip: true
@@ -24,9 +89,9 @@ Rectangle {
 
     // Header: folder tile + name + open button
     RowLayout {
-        id: header
-        visible: root.hasFolder
-        anchors { left: parent.left; right: parent.right; top: parent.top; margins: 14 }
+        id: folderHeader
+        visible: root.hasFolder && root.view === "files"
+        anchors { left: parent.left; right: parent.right; top: switcher.bottom; margins: 14; topMargin: 10 }
         height: 40
         spacing: 10
         Rectangle {
@@ -50,8 +115,8 @@ Rectangle {
 
     ListView {
         id: list
-        visible: root.hasFolder
-        anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: parent.bottom; topMargin: 8; bottomMargin: 10 }
+        visible: root.hasFolder && root.view === "files"
+        anchors { left: parent.left; right: parent.right; top: folderHeader.bottom; bottom: parent.bottom; topMargin: 8; bottomMargin: 10 }
         model: Workspace.fileTree
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -133,7 +198,7 @@ Rectangle {
 
     Rectangle {
         // thin pill scroll indicator
-        visible: root.hasFolder && list.contentHeight > list.height
+        visible: list.visible && list.contentHeight > list.height
         anchors.right: parent.right
         anchors.rightMargin: 4
         y: list.y + (list.height - height) * (list.contentY / Math.max(1, list.contentHeight - list.height))
@@ -145,7 +210,7 @@ Rectangle {
 
     // Empty state
     ColumnLayout {
-        visible: !root.hasFolder
+        visible: !root.hasFolder && root.view === "files"
         anchors.centerIn: parent
         width: parent.width - 40
         spacing: 14

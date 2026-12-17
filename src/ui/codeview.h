@@ -9,6 +9,7 @@
 #include "document.h"
 
 class Highlighter;
+class FindController;
 class QTextLayout;
 
 // Custom code editor surface: paints only visible lines, handles VS Code-style
@@ -36,6 +37,7 @@ class CodeView : public QQuickPaintedItem {
     Q_PROPERTY(QColor selectionColor MEMBER m_selectionColor NOTIFY colorsChanged)
     Q_PROPERTY(QColor caretColor MEMBER m_caretColor NOTIFY colorsChanged)
     Q_PROPERTY(QColor indentGuideColor MEMBER m_indentGuideColor NOTIFY colorsChanged)
+    Q_PROPERTY(QObject *findController READ findController WRITE setFindController NOTIFY findControllerChanged)
 
 public:
     explicit CodeView(QQuickItem *parent = nullptr);
@@ -69,9 +71,15 @@ public:
     Q_INVOKABLE void resetZoom();
     Q_INVOKABLE void goToLine(int line);
     Q_INVOKABLE void goToPosition(int line, int column);
+    // Selects text on one line (columns are character offsets) and centres it.
+    Q_INVOKABLE void selectRange(int line, int column, int length);
+    // Text of the primary selection if it is on one line (to prefill find), else empty.
+    Q_INVOKABLE QString singleLineSelection() const;
     // Named editor commands for the command palette (undo, toggleComment, ...).
     Q_INVOKABLE bool runAction(const QString &name);
     Q_INVOKABLE void ensureCursorVisible();
+    QObject *findController() const;
+    void setFindController(QObject *o);
     // Make this view's cursors the document's live cursors (done on focus).
     Q_INVOKABLE void claimCursors();
     bool ownsCursors() const { return m_doc && m_doc->cursorOwner() == this; }
@@ -85,6 +93,7 @@ signals:
     void contentSizeChanged();
     void cursorInfoChanged();
     void colorsChanged();
+    void findControllerChanged();
 
 protected:
     void keyPressEvent(QKeyEvent *e) override;
@@ -127,6 +136,7 @@ private:
     QVector<Cursor> m_saved{Cursor{}};  // this view's cursors while another view owns the doc
     int m_savedPrimary = 0;
     QPointer<Highlighter> m_hl;
+    QPointer<FindController> m_find;
     QFont m_font;
     qreal m_baseFontSize = 11;
     qreal m_lineHeight = 20;

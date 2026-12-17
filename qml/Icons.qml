@@ -16,5 +16,7 @@ QtObject {
     readonly property string plus: "M12 4a1 1 0 0 1 1 1v6h6a1 1 0 0 1 0 2h-6v6a1 1 0 0 1-2 0v-6H5a1 1 0 0 1 0-2h6V5a1 1 0 0 1 1-1z"
     readonly property string bolt: "M13.5 2.2a.6.6 0 0 1 1 .6L13 9h5.4a.6.6 0 0 1 .5 1l-8.4 11.8a.6.6 0 0 1-1-.6L11 15H5.6a.6.6 0 0 1-.5-1z"
     readonly property string hash: "M10 3a1 1 0 0 1 1 1.1L10.7 8h3.6l.4-4.1a1 1 0 0 1 2 .2L16.3 8H19a1 1 0 0 1 0 2h-2.9l-.4 4H19a1 1 0 0 1 0 2h-3.5l-.5 4.1a1 1 0 0 1-2-.2l.4-3.9H9.8l-.5 4.1a1 1 0 0 1-2-.2l.4-3.9H5a1 1 0 0 1 0-2h2.9l.4-4H5a1 1 0 0 1 0-2h3.5L9 3.9A1 1 0 0 1 10 3zm.5 7-.4 4h3.6l.4-4z"
+    readonly property string replace: "M4 5h9a1 1 0 0 1 0 2H4a1 1 0 0 1 0-2zm0 6h6a1 1 0 0 1 0 2H4a1 1 0 0 1 0-2zm11.3-1.7a1 1 0 0 1 1.4 0l3 3a1 1 0 0 1 0 1.4l-3 3a1 1 0 0 1-1.4-1.4l1.3-1.3H13a1 1 0 0 1 0-2h3.6l-1.3-1.3a1 1 0 0 1 0-1.4zM4 17h6a1 1 0 0 1 0 2H4a1 1 0 0 1 0-2z"
+    readonly property string replaceAll: "M3 4h8a1 1 0 0 1 0 2H3a1 1 0 0 1 0-2zm0 5h5a1 1 0 0 1 0 2H3a1 1 0 0 1 0-2zm0 5h5a1 1 0 0 1 0 2H3a1 1 0 0 1 0-2zm0 5h8a1 1 0 0 1 0 2H3a1 1 0 0 1 0-2zm13.3-11.7a1 1 0 0 1 1.4 0l3 3a1 1 0 0 1 0 1.4l-3 3a1 1 0 0 1-1.4-1.4l1.3-1.3H11a1 1 0 0 1 0-2h5.6l-1.3-1.3a1 1 0 0 1 0-1.4z"
     readonly property string save: "M5 3h11.17c.53 0 1.04.21 1.41.59l2.83 2.83c.38.37.59.88.59 1.41V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm2 2v4h8V5zm5 8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"
 }

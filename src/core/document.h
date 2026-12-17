@@ -4,6 +4,8 @@
 #include <functional>
 #include "textbuffer.h"
 
+struct TextRange;
+
 struct Cursor {
     TextPos pos;          // caret
     TextPos anchor;       // selection anchor (== pos when no selection)
@@ -59,6 +61,9 @@ public:
     void del();
     void paste(const QString &text);
     void deleteSelections();
+    // Replaces sorted, non-overlapping ranges with texts as one undo step.
+    void replaceRanges(const QVector<TextRange> &ranges, const QStringList &texts);
+    static TextPos posAfterText(TextPos a, const QString &text) { return posAfter(a, text); }
     void indent();
     void outdent();
     void toggleLineComment(const QString &marker);

@@ -22,6 +22,7 @@ QtObject {
     readonly property color red: "#f7768e"
     readonly property color teal: "#73daca"
     readonly property color onAccent: "#16161e"
+    readonly property color selection: "#2e3c64"
 
     // Material 3 Expressive shape scale
     readonly property int radiusPanel: 28

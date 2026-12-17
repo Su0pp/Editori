@@ -8,6 +8,7 @@ class EditorGroup;
 class GroupListModel;
 class FileIndex;
 class OpenFile;
+class ProjectSearch;
 
 // The open folder, the open files and the editor groups (up to 3, side by side).
 class Workspace : public QObject {
@@ -16,6 +17,7 @@ class Workspace : public QObject {
     Q_PROPERTY(QString rootName READ rootName NOTIFY rootChanged)
     Q_PROPERTY(QObject *fileTree READ fileTree CONSTANT)
     Q_PROPERTY(QObject *fileIndex READ fileIndex CONSTANT)
+    Q_PROPERTY(QObject *projectSearch READ projectSearch CONSTANT)
     Q_PROPERTY(QVariantList groups READ groupsVariant NOTIFY groupsChanged)
     Q_PROPERTY(int groupCount READ groupCount NOTIFY groupsChanged)
     Q_PROPERTY(QObject *groupsModel READ groupsModel CONSTANT)
@@ -33,6 +35,7 @@ public:
     QString rootName() const;
     QObject *fileTree() const { return m_tree; }
     QObject *fileIndex() const;
+    QObject *projectSearch() const;
     int groupCount() const { return m_groups.size(); }
     EditorGroup *group(int i) const { return m_groups.value(i); }
     QVariantList groupsVariant() const;
@@ -86,6 +89,7 @@ private:
 
     FileTreeModel *m_tree;
     FileIndex *m_index;
+    ProjectSearch *m_search;
     QVector<EditorGroup *> m_groups;
     GroupListModel *m_groupModel;
     QVector<OpenFile *> m_files;

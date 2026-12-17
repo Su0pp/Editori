@@ -1,5 +1,6 @@
 #include "codeview.h"
 #include "highlighter.h"
+#include "textsearch.h"
 #include <QClipboard>
 #include <QCursor>
 #include <QFontDatabase>
@@ -143,6 +144,19 @@ void CodeView::setHighlighterObject(QObject *o)
     if (m_hl) connect(m_hl, &Highlighter::definitionChanged, this, [this] { invalidateLayouts(); update(); });
     invalidateLayouts();
     emit highlighterChanged();
+    update();
+}
+
+QObject *CodeView::findController() const { return m_find; }
+
+void CodeView::setFindController(QObject *o)
+{
+    auto *f = qobject_cast<FindController *>(o);
+    if (f == m_find) return;
+    if (m_find) disconnect(m_find, nullptr, this, nullptr);
+    m_find = f;
+    if (m_find) connect(m_find, &FindController::matchesChanged, this, [this] { update(); });
+    emit findControllerChanged();
     update();
 }
 
@@ -375,6 +389,29 @@ void CodeView::paint(QPainter *p)
         }
     }
 
+    // Find matches (only when the controller is following this view's document).
+    if (m_find && m_find->documentObject() == m_doc && m_find->isActive()) {
+        const auto range = m_find->matchesInLines(first, last);
+        const int cur = m_find->current() - 1;
+        const auto &ms = m_find->matches();
+        for (int i = range.first; i < range.second; ++i) {
+            const TextRange &r = ms.at(i);
+            const qreal x0 = tx + xForPos(r.a), x1 = tx + xForPos(r.b);
+            const qreal y = r.a.line * m_lineHeight - m_contentY;
+            const QRectF rect(x0 - 1, y + 2, qMax<qreal>(x1 - x0 + 2, 3), m_lineHeight - 4);
+            if (i == cur) {
+                QPainterPath path;
+                path.addRoundedRect(rect, 5, 5);
+                p->fillPath(path, QColor(255, 158, 100, 70));
+                p->setPen(QPen(QColor("#ff9e64"), 1.4));
+                p->drawPath(path);
+                p->setPen(guide);
+            } else {
+                roundedRect(p, rect, 5, QColor(224, 175, 104, 56));
+            }
+        }
+    }
+
     // Selections.
     for (const Cursor &c : cursors) {
         if (!c.hasSelection()) continue;
@@ -496,6 +533,25 @@ void CodeView::goToPosition(int line, int column)
     claimCursors();
     const int l = qBound(0, line, m_doc->lineCount() - 1);
     m_doc->setCursor({l, m_doc->colForVisual(l, qMax(0, column))});
+    scrollToTarget(l * m_lineHeight - height() / 3, false);
+}
+
+QString CodeView::singleLineSelection() const
+{
+    if (!m_doc) return {};
+    const Cursor &c = viewPrimary();
+    if (!c.hasSelection() || c.start().line != c.end().line) return {};
+    return m_doc->buffer().text(c.start(), c.end());
+}
+
+void CodeView::selectRange(int line, int column, int length)
+{
+    if (!m_doc) return;
+    claimCursors();
+    const int l = qBound(0, line, m_doc->lineCount() - 1);
+    const int len = int(m_doc->line(l).size());
+    const int a = qBound(0, column, len), b = qBound(0, column + length, len);
+    m_doc->setCursors({Cursor{{l, b}, {l, a}, -1}});
     scrollToTarget(l * m_lineHeight - height() / 3, false);
 }
 

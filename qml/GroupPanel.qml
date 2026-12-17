@@ -25,6 +25,21 @@ Rectangle {
     border.color: isActive && Workspace.groupCount > 1 ? Theme.tint(Theme.blue, 0.28) : "transparent"
     Behavior on border.color { ColorAnimation { duration: Theme.durMed } }
 
+    function openFind(withReplace) { findBar.show(withReplace) }
+    function findNext() { if (findCtl.pattern !== "") findCtl.next(); else findBar.show(false) }
+    function findPrevious() { if (findCtl.pattern !== "") findCtl.previous(); else findBar.show(false) }
+
+    FindController {
+        id: findCtl
+        document: panel.currentFile ? panel.currentFile.document : null
+        active: findBar.shown
+    }
+    Shortcut {
+        sequence: "Escape"
+        enabled: findBar.shown && (findBar.hasFocus || (panel.currentView !== null && panel.currentView.activeFocus))
+        onActivated: { findBar.hide(); panel.focusEditor() }
+    }
+
     function focusEditor() { if (isActive && currentView && !currentView.activeFocus) currentView.forceActiveFocus() }
 
     Connections {
@@ -74,6 +89,15 @@ Rectangle {
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            FindBar {
+                id: findBar
+                z: 10
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.rightMargin: 22
+                finder: findCtl
+                view: panel.currentView
+            }
             Repeater {
                 id: editors
                 model: panel.group
@@ -94,9 +118,10 @@ Rectangle {
                         lineNumberColor: Theme.outline
                         currentLineNumberColor: Theme.fgDim
                         currentLineColor: "#1f2335"
-                        selectionColor: "#2e3c64"
+                        selectionColor: Theme.selection
                         caretColor: Theme.blue
                         indentGuideColor: "#24283b"
+                        findController: findCtl
                         onActiveFocusChanged: if (activeFocus) Workspace.activeGroupIndex = panel.groupIndex
                     }
                     ScrollPill { view: code; anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.right: parent.right; anchors.bottomMargin: 14; width: 14 }

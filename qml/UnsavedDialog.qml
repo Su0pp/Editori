@@ -32,6 +32,9 @@ Popup {
 
     contentItem: ColumnLayout {
         spacing: 10
+        focus: true
+        Keys.onReturnPressed: { root.decided = true; root.close(); root.saveRequested() }
+        Keys.onEnterPressed: { root.decided = true; root.close(); root.saveRequested() }
         Text {
             text: root.fileCount > 1 ? "Save changes to " + root.fileCount + " files?" : "Save changes?"
             color: Theme.fg

@@ -8,6 +8,7 @@
 #include "codeview.h"
 #include "svgicon.h"
 #include "workspace.h"
+#include "textsearch.h"
 
 int main(int argc, char *argv[])
 {
@@ -19,6 +20,7 @@ int main(int argc, char *argv[])
 
     qmlRegisterType<CodeView>("Editori.Core", 1, 0, "CodeView");
     qmlRegisterType<SvgIcon>("Editori.Core", 1, 0, "SvgIcon");
+    qmlRegisterType<FindController>("Editori.Core", 1, 0, "FindController");
     auto *workspace = new Workspace(&app);
     qmlRegisterSingletonInstance("Editori.Core", 1, 0, "Workspace", workspace);
 
