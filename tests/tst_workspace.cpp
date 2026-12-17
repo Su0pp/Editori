@@ -1,6 +1,7 @@
 #include <QtTest>
 #include <QTemporaryDir>
 #include "workspace.h"
+#include "openfile.h"
 #include "filetreemodel.h"
 #include "document.h"
 
@@ -19,9 +20,9 @@ private slots:
         writeFile(dir.filePath("a.cpp"), "int x;\n");
         Workspace w;
         QVERIFY(w.openFile(dir.filePath("a.cpp")));
-        QCOMPARE(w.currentName(), QString("a.cpp"));
-        QCOMPARE(w.languageName(), QString("C++"));
-        QCOMPARE(w.doc()->text(), QString("int x;\n"));
+        QCOMPARE(w.currentFile()->name(), QString("a.cpp"));
+        QCOMPARE(w.currentFile()->languageName(), QString("C++"));
+        QCOMPARE(w.currentFile()->doc()->text(), QString("int x;\n"));
         QVERIFY(w.notice().isEmpty());
     }
     void binaryFileRefused() {
@@ -30,7 +31,7 @@ private slots:
         Workspace w;
         QVERIFY(!w.openFile(dir.filePath("b.bin")));
         QVERIFY(!w.notice().isEmpty());
-        QVERIFY(w.currentPath().isEmpty());
+        QVERIFY(!w.currentFile());
     }
     void nonUtf8Refused() {
         QTemporaryDir dir;
@@ -43,13 +44,14 @@ private slots:
         QTemporaryDir dir;
         const QString p = dir.filePath("w.txt");
         writeFile(p, "one\r\ntwo\r\n");
-        Workspace w;
-        QVERIFY(w.openFile(p));
-        w.doc()->setCursor({0, 3});
-        w.doc()->type("!");
-        QVERIFY(w.isModified());
-        QVERIFY(w.save());
-        QVERIFY(!w.isModified());
+        OpenFile o;
+        QString err;
+        QVERIFY(o.load(p, &err));
+        o.doc()->setCursor({0, 3});
+        o.doc()->type("!");
+        QVERIFY(o.isModified());
+        QVERIFY(o.save(&err));
+        QVERIFY(!o.isModified());
         QFile f(p);
         QVERIFY(f.open(QIODevice::ReadOnly));
         QCOMPARE(f.readAll(), QByteArray("one!\r\ntwo\r\n"));
@@ -58,23 +60,25 @@ private slots:
         QTemporaryDir dir;
         const QString p = dir.filePath("r.txt");
         writeFile(p, "hello");
-        Workspace w;
-        QVERIFY(w.openFile(p));
+        OpenFile o;
+        QString err;
+        QVERIFY(o.load(p, &err));
         writeFile(p, QByteArray("caf\xe9"));
-        w.reloadFromDisk();
-        QCOMPARE(w.doc()->text(), QString("hello"));
-        QVERIFY(!w.notice().isEmpty());
+        const QString notice = o.reloadFromDisk();
+        QCOMPARE(o.doc()->text(), QString("hello"));
+        QVERIFY(!notice.isEmpty());
     }
     void externalReloadTracksBom() {
         QTemporaryDir dir;
         const QString p = dir.filePath("bom.txt");
         writeFile(p, "a");
-        Workspace w;
-        QVERIFY(w.openFile(p));
+        OpenFile o;
+        QString err;
+        QVERIFY(o.load(p, &err));
         writeFile(p, "\xEF\xBB\xBF" "b");
-        w.reloadFromDisk();
-        QCOMPARE(w.doc()->text(), QString("b"));
-        QVERIFY(w.save());
+        o.reloadFromDisk();
+        QCOMPARE(o.doc()->text(), QString("b"));
+        QVERIFY(o.save(&err));
         QFile f(p); QVERIFY(f.open(QIODevice::ReadOnly));
         QCOMPARE(f.readAll(), QByteArray("\xEF\xBB\xBF" "b"));
     }

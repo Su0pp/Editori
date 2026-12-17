@@ -1,75 +1,94 @@
 #pragma once
+#include <QHash>
 #include <QObject>
-#include <QFileSystemWatcher>
+#include <QVector>
 #include "filetreemodel.h"
 
-class Document;
-class Highlighter;
+class EditorGroup;
+class GroupListModel;
+class FileIndex;
+class OpenFile;
 
-// The open folder plus the (single, for stage 1) open file.
+// The open folder, the open files and the editor groups (up to 3, side by side).
 class Workspace : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString rootPath READ rootPath NOTIFY rootChanged)
     Q_PROPERTY(QString rootName READ rootName NOTIFY rootChanged)
     Q_PROPERTY(QObject *fileTree READ fileTree CONSTANT)
-    Q_PROPERTY(QObject *document READ document CONSTANT)
-    Q_PROPERTY(QObject *highlighter READ highlighter CONSTANT)
-    Q_PROPERTY(QString currentPath READ currentPath NOTIFY fileChanged)
-    Q_PROPERTY(QString currentName READ currentName NOTIFY fileChanged)
-    Q_PROPERTY(QString relativePath READ relativePath NOTIFY fileChanged)
-    Q_PROPERTY(bool hasFile READ hasFile NOTIFY fileChanged)
-    Q_PROPERTY(bool modified READ isModified NOTIFY modifiedChanged)
-    Q_PROPERTY(QString languageName READ languageName NOTIFY fileChanged)
-    Q_PROPERTY(QString eolName READ eolName NOTIFY fileChanged)
+    Q_PROPERTY(QObject *fileIndex READ fileIndex CONSTANT)
+    Q_PROPERTY(QVariantList groups READ groupsVariant NOTIFY groupsChanged)
+    Q_PROPERTY(int groupCount READ groupCount NOTIFY groupsChanged)
+    Q_PROPERTY(QObject *groupsModel READ groupsModel CONSTANT)
+    Q_PROPERTY(int activeGroupIndex READ activeGroupIndex WRITE setActiveGroupIndex NOTIFY activeChanged)
+    Q_PROPERTY(QObject *activeGroup READ activeGroupObject NOTIFY activeChanged)
+    Q_PROPERTY(QObject *currentFile READ currentFileObject NOTIFY activeChanged)
     Q_PROPERTY(QString notice READ notice NOTIFY noticeChanged)
 
 public:
+    static constexpr int kMaxGroups = 3;
     explicit Workspace(QObject *parent = nullptr);
     ~Workspace() override;
 
     QString rootPath() const { return m_tree->rootPath(); }
     QString rootName() const;
     QObject *fileTree() const { return m_tree; }
-    QObject *document() const;
-    QObject *highlighter() const;
-    Document *doc() const { return m_doc; }
-    QString currentPath() const { return m_path; }
-    QString currentName() const;
-    QString relativePath() const;
-    bool hasFile() const { return !m_path.isEmpty(); }
-    bool isModified() const;
-    QString languageName() const;
-    QString eolName() const;
+    QObject *fileIndex() const;
+    int groupCount() const { return m_groups.size(); }
+    EditorGroup *group(int i) const { return m_groups.value(i); }
+    QVariantList groupsVariant() const;
+    QObject *groupsModel() const;
+    int activeGroupIndex() const { return m_active; }
+    void setActiveGroupIndex(int i);
+    EditorGroup *activeGroup() const { return m_groups.value(m_active); }
+    QObject *activeGroupObject() const;
+    OpenFile *currentFile() const;
+    QObject *currentFileObject() const;
     QString notice() const { return m_notice; }
 
     Q_INVOKABLE void openFolder(const QString &pathOrUrl);
-    Q_INVOKABLE bool openFile(const QString &pathOrUrl);
     Q_INVOKABLE void openFromCommandLine(const QString &arg);
-    Q_INVOKABLE bool save();
-    Q_INVOKABLE void closeFile();
-    Q_INVOKABLE void clearNotice();
     Q_INVOKABLE QString lastFolder() const;
-    void reloadFromDisk();
+    Q_INVOKABLE bool openFile(const QString &pathOrUrl, bool preview = false, int group = -1);
+    Q_INVOKABLE void newFile();
+    Q_INVOKABLE bool tabNeedsPrompt(int group, int index) const;
+    Q_INVOKABLE void closeTab(int group, int index);
+    Q_INVOKABLE void pinTab(int group, int index);
+    Q_INVOKABLE void activateTab(int group, int index);
+    Q_INVOKABLE void cycleTab(int direction);
+    Q_INVOKABLE void splitRight();
+    Q_INVOKABLE void moveTab(int direction);
+    Q_INVOKABLE void focusGroup(int index);
+    Q_INVOKABLE bool saveFile(QObject *file);
+    Q_INVOKABLE bool saveFileAs(QObject *file, const QString &pathOrUrl);
+    Q_INVOKABLE bool saveAll();
+    Q_INVOKABLE QVariantList modifiedFiles() const;
+    Q_INVOKABLE QStringList languages() const;
+    Q_INVOKABLE QString relativePath(const QString &path) const;
+    Q_INVOKABLE void clearNotice();
+    // Fuzzy-filters display strings; returns [{index, html}] best first.
+    Q_INVOKABLE QVariantList fuzzyFilter(const QStringList &items, const QString &query) const;
+    void setNotice(const QString &n);
 
 signals:
     void rootChanged();
-    void fileChanged();
-    void modifiedChanged();
+    void groupsChanged();
+    void activeChanged();
     void noticeChanged();
 
 private:
-    void setNotice(const QString &n);
-    void onFileChangedOnDisk(const QString &path);
+    EditorGroup *createGroup(int at);
+    void dropGroup(int i);  // removes an (empty) group from the list
+    int refCount(OpenFile *f) const;
+    void release(OpenFile *f);
+    OpenFile *fileForPath(const QString &path, QString *error);
+    int nextUntitledNumber() const;
     static QString toLocalPath(const QString &pathOrUrl);
-    // Validates and decodes file bytes; on failure returns false and sets error.
-    static bool decode(const QByteArray &data, const QString &name, QString *text, bool *bom, QString *error);
 
     FileTreeModel *m_tree;
-    Document *m_doc;
-    Highlighter *m_hl;
-    QString m_path;
+    FileIndex *m_index;
+    QVector<EditorGroup *> m_groups;
+    GroupListModel *m_groupModel;
+    QVector<OpenFile *> m_files;
+    int m_active = 0;
     QString m_notice;
-    bool m_bom = false;
-    QByteArray m_lastSaved;
-    QFileSystemWatcher m_watcher;
 };

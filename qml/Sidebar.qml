@@ -4,7 +4,7 @@ import Editori.Core
 
 Rectangle {
     id: root
-    signal openRequested(string path)
+    signal openRequested(string path, bool preview)
     signal openFolderRequested()
     radius: Theme.radiusPanel
     color: Theme.panel
@@ -14,9 +14,10 @@ Rectangle {
 
     Connections {
         target: Workspace
-        function onFileChanged() {
-            if (!Workspace.hasFile) return
-            const r = Workspace.fileTree.reveal(Workspace.currentPath)
+        function onActiveChanged() {
+            const f = Workspace.currentFile
+            if (!f || f.isUntitled) return
+            const r = Workspace.fileTree.reveal(f.path)
             if (r >= 0) list.positionViewAtIndex(r, ListView.Contain)
         }
     }
@@ -66,7 +67,7 @@ Rectangle {
             required property bool isDir
             required property bool expanded
             required property string suffix
-            readonly property bool current: path === Workspace.currentPath
+            readonly property bool current: !!Workspace.currentFile && path === Workspace.currentFile.path
             width: ListView.view.width
             height: 30
 
@@ -114,16 +115,17 @@ Rectangle {
                 id: rowMouse
                 anchors.fill: parent
                 hoverEnabled: true
-                onClicked: row.isDir ? Workspace.fileTree.toggle(row.index) : root.openRequested(row.path)
+                onClicked: row.isDir ? Workspace.fileTree.toggle(row.index) : root.openRequested(row.path, true)
+                onDoubleClicked: if (!row.isDir) root.openRequested(row.path, false)
             }
         }
 
-        // Fast wheel scrolling (5 rows per notch).
+        // Fast wheel scrolling (6 rows per notch).
         MouseArea {
             anchors.fill: parent
             acceptedButtons: Qt.NoButton
             onWheel: (w) => {
-                const dy = w.pixelDelta.y !== 0 ? w.pixelDelta.y * 2 : w.angleDelta.y / 120 * 150
+                const dy = w.pixelDelta.y !== 0 ? w.pixelDelta.y * 2.4 : w.angleDelta.y / 120 * 180
                 list.contentY = Math.max(0, Math.min(list.contentHeight - list.height, list.contentY - dy))
             }
         }

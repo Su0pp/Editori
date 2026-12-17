@@ -1,46 +1,89 @@
 #include "workspace.h"
 #include "document.h"
+#include "editorgroup.h"
+#include "fileindex.h"
+#include "fuzzy.h"
 #include "highlighter.h"
+#include "openfile.h"
+#include <KSyntaxHighlighting/Definition>
+#include <KSyntaxHighlighting/Repository>
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
-#include <QSaveFile>
 #include <QSettings>
-#include <QStringDecoder>
 #include <QUrl>
 
-static constexpr qint64 kMaxFileSize = 64 * 1024 * 1024;
-
 Workspace::Workspace(QObject *parent)
-    : QObject(parent), m_tree(new FileTreeModel(this)), m_doc(new Document(this)), m_hl(new Highlighter(m_doc, this))
+    : QObject(parent), m_tree(new FileTreeModel(this)), m_index(new FileIndex(this)),
+      m_groupModel(new GroupListModel(&m_groups, this))
 {
-    connect(m_doc, &Document::modifiedChanged, this, &Workspace::modifiedChanged);
     connect(m_tree, &FileTreeModel::rootPathChanged, this, &Workspace::rootChanged);
-    connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, &Workspace::onFileChangedOnDisk);
+    connect(m_tree, &FileTreeModel::rootPathChanged, this, [this] { m_index->setRoot(rootPath()); });
+    createGroup(0);
 }
 
 Workspace::~Workspace() = default;
 
-QObject *Workspace::document() const { return m_doc; }
-QObject *Workspace::highlighter() const { return m_hl; }
-bool Workspace::isModified() const { return m_doc->isModified(); }
-QString Workspace::languageName() const { return m_hl->definitionName(); }
-QString Workspace::eolName() const { return m_doc->buffer().eol() == QLatin1String("\r\n") ? QStringLiteral("CRLF") : QStringLiteral("LF"); }
 QString Workspace::rootName() const { return rootPath().isEmpty() ? QString() : QFileInfo(rootPath()).fileName(); }
-QString Workspace::currentName() const { return m_path.isEmpty() ? QString() : QFileInfo(m_path).fileName(); }
 
-QString Workspace::relativePath() const
+QVariantList Workspace::groupsVariant() const
 {
-    if (m_path.isEmpty()) return {};
-    if (!rootPath().isEmpty() && m_path.startsWith(rootPath() + QLatin1Char('/')))
-        return QDir(rootPath()).relativeFilePath(m_path);
-    return m_path;
+    QVariantList l;
+    for (EditorGroup *g : m_groups) l << QVariant::fromValue<QObject *>(g);
+    return l;
+}
+
+QObject *Workspace::fileIndex() const { return m_index; }
+QObject *Workspace::groupsModel() const { return m_groupModel; }
+
+QVariantList Workspace::fuzzyFilter(const QStringList &items, const QString &query) const
+{
+    struct Hit { int index; int score; QVector<int> pos; };
+    QVector<Hit> hits;
+    for (int i = 0; i < items.size(); ++i) {
+        // Match against the whole label (not just the part after '/')
+        const QString label = items.at(i);
+        FuzzyMatch m = fuzzyMatch(query, QString(label).replace(QLatin1Char('/'), QLatin1Char(' ')));
+        if (m.ok) hits.append(Hit{i, m.score, m.positions});
+    }
+    std::stable_sort(hits.begin(), hits.end(), [](const Hit &a, const Hit &b) { return a.score > b.score; });
+    QVariantList out;
+    for (const Hit &h : hits) {
+        const QString &t = items.at(h.index);
+        QString html;
+        for (int i = 0; i < t.size(); ++i) {
+            const QString ch = QString(t.at(i)).toHtmlEscaped();
+            html += h.pos.contains(i) ? QStringLiteral("<font color=\"#7aa2f7\"><b>") + ch + QStringLiteral("</b></font>") : ch;
+        }
+        out << QVariantMap{{QStringLiteral("index"), h.index}, {QStringLiteral("html"), html}};
+    }
+    return out;
+}
+
+QObject *Workspace::activeGroupObject() const { return activeGroup(); }
+OpenFile *Workspace::currentFile() const { return activeGroup() ? activeGroup()->currentFile() : nullptr; }
+QObject *Workspace::currentFileObject() const { return currentFile(); }
+
+void Workspace::setActiveGroupIndex(int i)
+{
+    i = qBound(0, i, int(m_groups.size()) - 1);
+    if (i == m_active) return;
+    m_active = i;
+    emit activeChanged();
 }
 
 QString Workspace::toLocalPath(const QString &pathOrUrl)
 {
     if (pathOrUrl.startsWith(QLatin1String("file:"))) return QUrl(pathOrUrl).toLocalFile();
     return QDir::cleanPath(QFileInfo(pathOrUrl).absoluteFilePath());
+}
+
+QString Workspace::relativePath(const QString &path) const
+{
+    if (path.isEmpty()) return {};
+    if (!rootPath().isEmpty() && path.startsWith(rootPath() + QLatin1Char('/')))
+        return QDir(rootPath()).relativeFilePath(path);
+    return QDir::home().relativeFilePath(path).startsWith(QLatin1String(".."))
+        ? path : QStringLiteral("~/") + QDir::home().relativeFilePath(path);
 }
 
 void Workspace::setNotice(const QString &n)
@@ -51,6 +94,8 @@ void Workspace::setNotice(const QString &n)
 }
 
 void Workspace::clearNotice() { setNotice(QString()); }
+
+// ---------- folder ----------
 
 void Workspace::openFolder(const QString &pathOrUrl)
 {
@@ -76,113 +121,251 @@ void Workspace::openFromCommandLine(const QString &arg)
     openFile(path);
 }
 
-bool Workspace::openFile(const QString &pathOrUrl)
+// ---------- groups ----------
+
+EditorGroup *Workspace::createGroup(int at)
+{
+    auto *g = new EditorGroup(this);
+    connect(g, &EditorGroup::currentChanged, this, [this, g] {
+        if (activeGroup() == g) emit activeChanged();
+    });
+    m_groupModel->beginInsert(at);
+    m_groups.insert(at, g);
+    m_groupModel->endInsert();
+    emit groupsChanged();
+    return g;
+}
+
+void Workspace::dropGroup(int i)
+{
+    if (m_groups.size() <= 1 || i < 0 || i >= m_groups.size()) return;
+    m_groupModel->beginRemove(i);
+    EditorGroup *g = m_groups.takeAt(i);
+    m_groupModel->endRemove();
+    g->deleteLater();
+    emit groupsChanged();
+}
+
+void Workspace::focusGroup(int index)
+{
+    if (index >= 0 && index < m_groups.size()) setActiveGroupIndex(index);
+}
+
+void Workspace::splitRight()
+{
+    if (m_groups.size() >= kMaxGroups) return;
+    OpenFile *f = currentFile();
+    if (!f) return;
+    EditorGroup *g = createGroup(m_active + 1);
+    g->insertTab(0, f, false);
+    m_active = m_active + 1;
+    emit activeChanged();
+}
+
+void Workspace::moveTab(int direction)
+{
+    EditorGroup *src = activeGroup();
+    OpenFile *f = currentFile();
+    if (!src || !f || direction == 0) return;
+    const int from = m_active;
+    int to = from + (direction > 0 ? 1 : -1);
+    if (to < 0) return;
+    if (to >= m_groups.size()) {
+        if (m_groups.size() >= kMaxGroups || src->count() < 2) return;
+        createGroup(to);
+    }
+    EditorGroup *dst = m_groups.at(to);
+    const int existing = dst->indexOf(f);
+    if (existing >= 0) dst->setCurrentIndex(existing);
+    else dst->insertTab(dst->currentIndex() + 1, f, false);
+    src->removeTab(src->indexOf(f));
+    if (src->count() == 0 && m_groups.size() > 1) {
+        dropGroup(from);
+        if (to > from) --to;
+    }
+    m_active = to;
+    emit activeChanged();
+}
+
+// ---------- files ----------
+
+int Workspace::refCount(OpenFile *f) const
+{
+    int n = 0;
+    for (EditorGroup *g : m_groups) if (g->indexOf(f) >= 0) ++n;
+    return n;
+}
+
+void Workspace::release(OpenFile *f)
+{
+    if (!f || refCount(f) > 0) return;
+    m_files.removeAll(f);
+    f->deleteLater();
+}
+
+OpenFile *Workspace::fileForPath(const QString &path, QString *error)
+{
+    for (OpenFile *f : m_files) if (f->path() == path) return f;
+    auto *f = new OpenFile(this);
+    if (!f->load(path, error)) { delete f; return nullptr; }
+    connect(f, &OpenFile::diskNotice, this, &Workspace::setNotice);
+    connect(f, &OpenFile::modifiedChanged, this, [this, f] {
+        if (!f->isModified()) return;
+        for (EditorGroup *g : m_groups) {  // editing pins a preview tab
+            const int i = g->indexOf(f);
+            if (i >= 0) g->setPreview(i, false);
+        }
+    });
+    m_files.append(f);
+    return f;
+}
+
+bool Workspace::openFile(const QString &pathOrUrl, bool preview, int group)
 {
     const QString path = toLocalPath(pathOrUrl);
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly)) {
-        setNotice(tr("Couldn't open %1: %2").arg(QFileInfo(path).fileName(), f.errorString()));
-        return false;
+    const int gi = group >= 0 && group < m_groups.size() ? group : m_active;
+    EditorGroup *g = m_groups.at(gi);
+    QString error;
+    OpenFile *f = fileForPath(path, &error);
+    if (!f) { setNotice(error); return false; }
+    if (f->isModified()) preview = false;  // unsaved work never sits in a replaceable tab
+    const int existing = g->indexOf(f);
+    if (existing >= 0) {
+        if (!preview) g->setPreview(existing, false);
+        g->setCurrentIndex(existing);
+    } else {
+        int oldPreview = preview ? g->previewIndex() : -1;
+        if (oldPreview >= 0 && g->fileAt(oldPreview)->isModified()) {
+            g->setPreview(oldPreview, false);  // keep it; open the new file beside it
+            oldPreview = -1;
+        }
+        if (oldPreview >= 0) {
+            OpenFile *old = g->fileAt(oldPreview);
+            g->insertTab(oldPreview + 1, f, true);
+            g->removeTab(oldPreview);
+            g->setCurrentIndex(oldPreview);
+            release(old);
+        } else {
+            g->insertTab(g->currentIndex() + 1, f, preview);
+        }
     }
-    if (f.size() > kMaxFileSize) {
-        setNotice(tr("%1 is larger than 64 MB, so Editori won't open it.").arg(QFileInfo(path).fileName()));
-        return false;
-    }
-    const QByteArray data = f.readAll();
-    QString text, error;
-    bool bom = false;
-    if (!decode(data, QFileInfo(path).fileName(), &text, &bom, &error)) {
-        setNotice(error);
-        return false;
-    }
-    m_bom = bom;
-
-    if (!m_path.isEmpty()) m_watcher.removePath(m_path);
-    m_path = path;
-    m_lastSaved = data;
-    m_watcher.addPath(m_path);
-    m_hl->setDefinitionForFile(path);
-    m_doc->setText(text);
+    setActiveGroupIndex(gi);
+    emit activeChanged();
+    m_index->noteOpened(path);
     clearNotice();
-    emit fileChanged();
-    emit modifiedChanged();
     return true;
 }
 
-bool Workspace::decode(const QByteArray &data, const QString &name, QString *text, bool *bom, QString *error)
+int Workspace::nextUntitledNumber() const
 {
-    if (data.left(8192).contains('\0')) {
-        *error = tr("%1 looks like a binary file, so Editori won't open it as text.").arg(name);
-        return false;
+    for (int n = 1;; ++n) {
+        const QString name = QStringLiteral("Untitled-%1").arg(n);
+        bool used = false;
+        for (OpenFile *f : m_files) if (f->isUntitled() && f->untitledName() == name) used = true;
+        if (!used) return n;
     }
-    QStringDecoder dec(QStringDecoder::Utf8, QStringDecoder::Flag::Stateless);
-    *text = dec.decode(data);
-    if (dec.hasError()) {
-        *error = tr("%1 isn't UTF-8 text, so Editori won't open it.").arg(name);
-        return false;
+}
+
+void Workspace::newFile()
+{
+    auto *f = new OpenFile(this);
+    f->setUntitledName(QStringLiteral("Untitled-%1").arg(nextUntitledNumber()));
+    connect(f, &OpenFile::diskNotice, this, &Workspace::setNotice);
+    m_files.append(f);
+    EditorGroup *g = activeGroup();
+    g->insertTab(g->currentIndex() + 1, f, false);
+    emit activeChanged();
+}
+
+bool Workspace::tabNeedsPrompt(int group, int index) const
+{
+    EditorGroup *g = m_groups.value(group);
+    OpenFile *f = g ? g->fileAt(index) : nullptr;
+    return f && f->isModified() && refCount(f) == 1;
+}
+
+void Workspace::closeTab(int group, int index)
+{
+    EditorGroup *g = m_groups.value(group);
+    if (!g) return;
+    OpenFile *f = g->fileAt(index);
+    if (!f) return;
+    g->removeTab(index);
+    release(f);
+    if (g->count() == 0 && m_groups.size() > 1) {
+        if (m_active >= group && m_active > 0) --m_active;
+        dropGroup(group);
     }
-    // QStringDecoder drops a leading BOM itself, so detect it on the raw bytes.
-    *bom = data.startsWith("\xEF\xBB\xBF");
-    if (text->startsWith(QChar(0xFEFF))) text->remove(0, 1);
+    emit activeChanged();
+}
+
+void Workspace::pinTab(int group, int index)
+{
+    if (EditorGroup *g = m_groups.value(group)) g->setPreview(index, false);
+}
+
+void Workspace::activateTab(int group, int index)
+{
+    if (EditorGroup *g = m_groups.value(group)) {
+        g->setCurrentIndex(index);
+        setActiveGroupIndex(group);
+    }
+}
+
+void Workspace::cycleTab(int direction)
+{
+    EditorGroup *g = activeGroup();
+    if (!g || g->count() == 0) return;
+    g->setCurrentIndex((g->currentIndex() + direction + g->count()) % g->count());
+}
+
+bool Workspace::saveFile(QObject *obj)
+{
+    auto *f = qobject_cast<OpenFile *>(obj);
+    if (!f || f->isUntitled()) return false;
+    QString error;
+    if (!f->save(&error)) { setNotice(error); return false; }
     return true;
 }
 
-bool Workspace::save()
+bool Workspace::saveFileAs(QObject *obj, const QString &pathOrUrl)
 {
-    if (m_path.isEmpty()) return false;
-    QByteArray data = m_doc->text().toUtf8();
-    if (m_bom) data.prepend("\xEF\xBB\xBF");
-    QSaveFile f(m_path);
-    if (!f.open(QIODevice::WriteOnly) || f.write(data) != data.size() || !f.commit()) {
-        setNotice(tr("Couldn't save %1: %2").arg(currentName(), f.errorString()));
-        return false;
+    auto *f = qobject_cast<OpenFile *>(obj);
+    if (!f) return false;
+    const QString path = toLocalPath(pathOrUrl);
+    for (OpenFile *other : m_files) {
+        if (other != f && other->path() == path) {
+            setNotice(tr("%1 is already open in another tab.").arg(QFileInfo(path).fileName()));
+            return false;
+        }
     }
-    m_lastSaved = data;
-    m_doc->markSaved();
-    if (!m_watcher.files().contains(m_path)) m_watcher.addPath(m_path);
-    emit modifiedChanged();
+    QString error;
+    if (!f->saveAs(path, &error)) { setNotice(error); return false; }
     return true;
 }
 
-void Workspace::closeFile()
+bool Workspace::saveAll()
 {
-    if (!m_path.isEmpty()) m_watcher.removePath(m_path);
-    m_path.clear();
-    m_hl->setDefinitionForFile(QString());
-    m_doc->setText(QString());
-    emit fileChanged();
-    emit modifiedChanged();
+    bool ok = true;
+    for (OpenFile *f : m_files)
+        if (f->isModified() && !f->isUntitled()) ok = saveFile(f) && ok;
+    return ok;
 }
 
-void Workspace::onFileChangedOnDisk(const QString &path)
+QVariantList Workspace::modifiedFiles() const
 {
-    if (path == m_path) reloadFromDisk();
+    QVariantList l;
+    for (OpenFile *f : m_files) if (f->isModified()) l << QVariant::fromValue<QObject *>(f);
+    return l;
 }
 
-void Workspace::reloadFromDisk()
+QStringList Workspace::languages() const
 {
-    const QString path = m_path;
-    QFile f(path);
-    if (!f.exists()) { setNotice(tr("%1 was deleted on disk.").arg(currentName())); return; }
-    if (!m_watcher.files().contains(path)) m_watcher.addPath(path);  // atomic replace drops the watch
-    if (!f.open(QIODevice::ReadOnly)) return;
-    const QByteArray data = f.readAll();
-    if (data == m_lastSaved) return;
-    if (m_doc->isModified()) {
-        setNotice(tr("%1 changed on disk. Saving will overwrite those changes.").arg(currentName()));
-        return;
-    }
-    QString text, error;
-    bool bom = false;
-    if (!decode(data, currentName(), &text, &bom, &error)) {
-        setNotice(tr("%1 changed on disk and can't be reloaded: %2").arg(currentName(), error));
-        return;
-    }
-    const TextPos keep = m_doc->primary().pos;
-    m_bom = bom;
-    m_lastSaved = data;
-    m_doc->setText(text);
-    m_doc->setCursor(keep);
+    QStringList names;
+    for (const auto &d : Highlighter::repository().definitions())
+        if (!d.isHidden()) names << d.name();
+    names.sort(Qt::CaseInsensitive);
+    return names;
 }
 
 #include "moc_workspace.cpp"

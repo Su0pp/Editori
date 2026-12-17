@@ -1,0 +1,139 @@
+#include "openfile.h"
+#include "document.h"
+#include "highlighter.h"
+#include <QFile>
+#include <QFileInfo>
+#include <QSaveFile>
+#include <QStringDecoder>
+
+static constexpr qint64 kMaxFileSize = 64 * 1024 * 1024;
+
+OpenFile::OpenFile(QObject *parent)
+    : QObject(parent), m_doc(new Document(this)), m_hl(new Highlighter(m_doc, this))
+{
+    connect(m_doc, &Document::modifiedChanged, this, &OpenFile::modifiedChanged);
+    connect(m_hl, &Highlighter::definitionChanged, this, &OpenFile::languageChanged);
+    connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this](const QString &p) {
+        if (p != m_path) return;
+        const QString n = reloadFromDisk();
+        if (!n.isEmpty()) emit diskNotice(n);
+    });
+}
+
+OpenFile::~OpenFile() = default;
+
+QObject *OpenFile::document() const { return m_doc; }
+QObject *OpenFile::highlighter() const { return m_hl; }
+bool OpenFile::isModified() const { return m_doc->isModified(); }
+QString OpenFile::languageName() const { return m_hl->definitionName(); }
+QString OpenFile::name() const { return isUntitled() ? m_untitledName : QFileInfo(m_path).fileName(); }
+QString OpenFile::suffix() const { return QFileInfo(name()).suffix().toLower(); }
+QString OpenFile::eolName() const
+{
+    return m_doc->buffer().eol() == QLatin1String("\r\n") ? QStringLiteral("CRLF") : QStringLiteral("LF");
+}
+
+void OpenFile::setLanguage(const QString &name) { m_hl->setDefinitionByName(name); }
+
+void OpenFile::watch()
+{
+    if (!m_watcher.files().isEmpty()) m_watcher.removePaths(m_watcher.files());
+    if (!m_path.isEmpty() && QFileInfo::exists(m_path)) m_watcher.addPath(m_path);
+}
+
+bool OpenFile::decode(const QByteArray &data, const QString &name, QString *text, bool *bom, QString *error)
+{
+    if (data.left(8192).contains('\0')) {
+        *error = tr("%1 looks like a binary file, so Editori won't open it as text.").arg(name);
+        return false;
+    }
+    QStringDecoder dec(QStringDecoder::Utf8, QStringDecoder::Flag::Stateless);
+    *text = dec.decode(data);
+    if (dec.hasError()) {
+        *error = tr("%1 isn't UTF-8 text, so Editori won't open it.").arg(name);
+        return false;
+    }
+    // QStringDecoder drops a leading BOM itself, so detect it on the raw bytes.
+    *bom = data.startsWith("\xEF\xBB\xBF");
+    if (text->startsWith(QChar(0xFEFF))) text->remove(0, 1);
+    return true;
+}
+
+bool OpenFile::load(const QString &path, QString *error)
+{
+    const QString fileName = QFileInfo(path).fileName();
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        *error = tr("Couldn't open %1: %2").arg(fileName, f.errorString());
+        return false;
+    }
+    if (f.size() > kMaxFileSize) {
+        *error = tr("%1 is larger than 64 MB, so Editori won't open it.").arg(fileName);
+        return false;
+    }
+    const QByteArray data = f.readAll();
+    QString text;
+    bool bom = false;
+    if (!decode(data, fileName, &text, &bom, error)) return false;
+    m_path = path;
+    m_bom = bom;
+    m_lastSaved = data;
+    m_hl->setDefinitionForFile(path);
+    m_doc->setText(text);
+    watch();
+    emit identityChanged();
+    emit modifiedChanged();
+    return true;
+}
+
+bool OpenFile::save(QString *error)
+{
+    if (m_path.isEmpty()) { *error = tr("This file has no name yet."); return false; }
+    QByteArray data = m_doc->text().toUtf8();
+    if (m_bom) data.prepend("\xEF\xBB\xBF");
+    QSaveFile f(m_path);
+    if (!f.open(QIODevice::WriteOnly) || f.write(data) != data.size() || !f.commit()) {
+        *error = tr("Couldn't save %1: %2").arg(name(), f.errorString());
+        return false;
+    }
+    m_lastSaved = data;
+    m_doc->markSaved();
+    watch();
+    emit modifiedChanged();
+    return true;
+}
+
+bool OpenFile::saveAs(const QString &path, QString *error)
+{
+    const QString old = m_path;
+    m_path = path;
+    if (!save(error)) { m_path = old; return false; }
+    if (old.isEmpty() || QFileInfo(old).suffix() != QFileInfo(path).suffix())
+        m_hl->setDefinitionForFile(path);
+    emit identityChanged();
+    return true;
+}
+
+QString OpenFile::reloadFromDisk()
+{
+    QFile f(m_path);
+    if (m_path.isEmpty()) return {};
+    if (!f.exists()) return tr("%1 was deleted on disk.").arg(name());
+    watch();  // an atomic replace drops the watch
+    if (!f.open(QIODevice::ReadOnly)) return {};
+    const QByteArray data = f.readAll();
+    if (data == m_lastSaved) return {};
+    if (m_doc->isModified()) return tr("%1 changed on disk. Saving will overwrite those changes.").arg(name());
+    QString text, error;
+    bool bom = false;
+    if (!decode(data, name(), &text, &bom, &error))
+        return tr("%1 changed on disk and can't be reloaded: %2").arg(name(), error);
+    const TextPos keep = m_doc->primary().pos;
+    m_bom = bom;
+    m_lastSaved = data;
+    m_doc->setText(text);
+    m_doc->setCursor(keep);
+    return {};
+}
+
+#include "moc_openfile.cpp"

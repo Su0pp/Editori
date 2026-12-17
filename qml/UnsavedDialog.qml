@@ -5,10 +5,12 @@ import QtQuick.Layouts
 Popup {
     id: root
     property string fileName
+    property int fileCount: 1
     signal saveRequested()
     signal discardRequested()
     signal cancelled()
     modal: true
+    focus: true
     dim: true
     anchors.centerIn: Overlay.overlay
     width: 400
@@ -31,7 +33,7 @@ Popup {
     contentItem: ColumnLayout {
         spacing: 10
         Text {
-            text: "Save changes?"
+            text: root.fileCount > 1 ? "Save changes to " + root.fileCount + " files?" : "Save changes?"
             color: Theme.fg
             font.family: Theme.uiFont
             font.pixelSize: 20
@@ -40,7 +42,8 @@ Popup {
         Text {
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
-            text: root.fileName + " has unsaved changes. They'll be lost if you don't save them."
+            text: root.fileCount > 1 ? "Some files have unsaved changes. They'll be lost if you don't save them."
+                                     : root.fileName + " has unsaved changes. They'll be lost if you don't save them."
             color: Theme.fgDim
             font.family: Theme.uiFont
             font.pixelSize: 14
@@ -52,7 +55,7 @@ Popup {
             PillButton { kind: "text"; text: "Cancel"; onClicked: root.close() }
             Item { Layout.fillWidth: true }
             PillButton { kind: "tonal"; text: "Don't save"; onClicked: { root.decided = true; root.close(); root.discardRequested() } }
-            PillButton { kind: "filled"; text: "Save"; onClicked: { root.decided = true; root.close(); root.saveRequested() } }
+            PillButton { kind: "filled"; text: root.fileCount > 1 ? "Save all" : "Save"; onClicked: { root.decided = true; root.close(); root.saveRequested() } }
         }
     }
 }

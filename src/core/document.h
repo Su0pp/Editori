@@ -77,11 +77,18 @@ public:
     bool isModified() const { return m_undoPos != m_savedPos; }
     void markSaved();
 
+    // The view whose cursors currently live in this document (others keep their own).
+    QObject *cursorOwner() const { return m_cursorOwner; }
+    void setCursorOwner(QObject *o) { m_cursorOwner = o; }
+    static TextPos mapThroughEdit(TextPos p, TextPos a, TextPos b, TextPos e);
+
     static bool isWordChar(QChar c) { return c.isLetterOrNumber() || c == QLatin1Char('_'); }
 
 signals:
     void reset();
     void linesReplaced(int from, int removedCount, int insertedCount);
+    // [a, b) was replaced by text now spanning [a, e).
+    void textEdited(TextPos a, TextPos b, TextPos e);
     void contentsChanged();
     void cursorsChanged();
     void modifiedChanged(bool modified);
@@ -118,4 +125,5 @@ protected:
     int m_savedPos = 0;
     bool m_breakMerge = false;
     bool m_autoClose = true;
+    QObject *m_cursorOwner = nullptr;
 };

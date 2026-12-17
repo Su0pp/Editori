@@ -34,6 +34,54 @@ private slots:
         QVERIFY(!e.isAccepted());
         QCOMPARE(d.text(), QString(""));
     }
+    void twoViewsKeepOwnCursors() {
+        QQuickWindow w;
+        w.resize(800, 600);
+        Document d; d.setText("0\n1\n2\n3\n4\nabcdef\n6");
+        CodeView a(w.contentItem()), b(w.contentItem());
+        a.setSize(QSizeF(400, 600)); b.setSize(QSizeF(400, 600)); b.setX(400);
+        a.setDocumentObject(&d);
+        b.setDocumentObject(&d);
+        w.show();
+        b.forceActiveFocus();
+        d.setCursor({5, 2});
+        a.forceActiveFocus();
+        QCOMPARE(d.primary().pos, (TextPos{0, 0}));  // A's own cursor
+        d.setCursor({0, 0});
+        d.type("\n");
+        b.forceActiveFocus();
+        QCOMPARE(d.primary().pos, (TextPos{6, 2}));  // B's cursor followed the edit
+        QCOMPARE(d.cursorOwner(), &b);
+    }
+    void newViewStartsAtDocumentCursor() {
+        QQuickWindow w;
+        Document d; d.setText("0\n1\n2\n3\n4\nabcdef");
+        CodeView a(w.contentItem());
+        a.setDocumentObject(&d);
+        w.show();
+        a.forceActiveFocus();
+        d.setCursor({5, 2});
+        CodeView b(w.contentItem());
+        b.setDocumentObject(&d);
+        b.forceActiveFocus();
+        QCOMPARE(d.primary().pos, (TextPos{5, 2}));
+    }
+    void runActionDrivesDocument() {
+        QQuickWindow w;
+        Document d; d.setText("abc");
+        Highlighter h(&d);
+        h.setDefinitionForFile("x.py");
+        CodeView v(w.contentItem());
+        v.setDocumentObject(&d);
+        v.setHighlighterObject(&h);
+        QVERIFY(v.runAction("toggleComment"));
+        QCOMPARE(d.text(), QString("# abc"));
+        QVERIFY(v.runAction("undo"));
+        QCOMPARE(d.text(), QString("abc"));
+        QVERIFY(!v.runAction("noSuchAction"));
+        v.goToPosition(0, 2);
+        QCOMPARE(d.primary().pos, (TextPos{0, 2}));
+    }
     void typingLatencyOnLargeFile() {
         QStringList lines;
         for (int i = 0; i < 100000; ++i) lines << QString("int value%1 = %1; // line %1").arg(i);

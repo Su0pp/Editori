@@ -52,7 +52,32 @@ CodeView::CodeView(QQuickItem *parent) : QQuickPaintedItem(parent)
     connect(&m_autoScroll, &QTimer::timeout, this, &CodeView::onAutoScroll);
 }
 
-CodeView::~CodeView() = default;
+CodeView::~CodeView() { releaseDocument(); }
+
+void CodeView::releaseDocument()
+{
+    if (!m_doc) return;
+    disconnect(m_doc, nullptr, this, nullptr);
+    if (m_doc->cursorOwner() == this) m_doc->setCursorOwner(nullptr);
+}
+
+const Cursor &CodeView::viewPrimary() const
+{
+    if (ownsCursors()) return m_doc->primary();
+    return m_saved.at(qBound(0, m_savedPrimary, int(m_saved.size()) - 1));
+}
+
+void CodeView::claimCursors()
+{
+    if (!m_doc || ownsCursors()) return;
+    if (auto *prev = qobject_cast<CodeView *>(m_doc->cursorOwner())) {
+        prev->m_saved = m_doc->cursors();
+        prev->m_savedPrimary = m_doc->primaryIndex();
+        prev->update();
+    }
+    m_doc->setCursorOwner(this);
+    m_doc->setCursors(m_saved, m_savedPrimary);
+}
 
 // ---------- setup ----------
 
@@ -60,9 +85,20 @@ void CodeView::setDocumentObject(QObject *o)
 {
     auto *d = qobject_cast<Document *>(o);
     if (d == m_doc) return;
-    if (m_doc) disconnect(m_doc, nullptr, this, nullptr);
+    releaseDocument();
     m_doc = d;
+    m_saved = {Cursor{}};
+    m_savedPrimary = 0;
     if (m_doc) {
+        if (!m_doc->cursorOwner()) m_doc->setCursorOwner(this);
+        else { m_saved = m_doc->cursors(); m_savedPrimary = m_doc->primaryIndex(); }
+        connect(m_doc, &Document::textEdited, this, [this](TextPos a, TextPos b, TextPos e) {
+            if (ownsCursors()) return;
+            for (Cursor &c : m_saved) {
+                c.pos = Document::mapThroughEdit(c.pos, a, b, e);
+                c.anchor = Document::mapThroughEdit(c.anchor, a, b, e);
+            }
+        });
         connect(m_doc, &Document::contentsChanged, this, [this] {
             invalidateLayouts();
             recomputeLongestLine();
@@ -70,12 +106,15 @@ void CodeView::setDocumentObject(QObject *o)
             update();
         });
         connect(m_doc, &Document::reset, this, [this] {
+            m_saved = {Cursor{}};
+            m_savedPrimary = 0;
             m_contentY = m_targetY = 0;
             m_contentX = 0;
             emit contentYChanged();
             emit contentXChanged();
         });
         connect(m_doc, &Document::cursorsChanged, this, [this] {
+            if (!ownsCursors()) { update(); return; }
             if (m_drag == DragNone) ensureCursorVisible();
             restartBlink();
             emitCursorInfo();
@@ -297,7 +336,7 @@ void CodeView::paint(QPainter *p)
     const int last = qMin(m_doc->lineCount() - 1, int((m_contentY + height()) / m_lineHeight) + 1);
     const qreal tx = textLeft() - m_contentX;
     const bool focused = hasActiveFocus();
-    const auto &cursors = m_doc->cursors();
+    const auto &cursors = viewCursors();
 
     // Current-line highlight (lines with an empty-selection caret).
     QSet<int> caretLines;
@@ -384,17 +423,19 @@ void CodeView::paint(QPainter *p)
 
 // ---------- cursor info / blink ----------
 
-int CodeView::cursorLine() const { return m_doc ? m_doc->primary().pos.line + 1 : 0; }
+int CodeView::cursorLine() const { return m_doc ? viewPrimary().pos.line + 1 : 0; }
 int CodeView::cursorColumn() const
 {
-    return m_doc ? m_doc->visualCol(m_doc->primary().pos.line, m_doc->primary().pos.col) + 1 : 0;
+    if (!m_doc) return 0;
+    const TextPos p = m_doc->buffer().clamp(viewPrimary().pos);
+    return m_doc->visualCol(p.line, p.col) + 1;
 }
 
 int CodeView::selectedChars() const
 {
     if (!m_doc) return 0;
     int n = 0;
-    for (const Cursor &c : m_doc->cursors())
+    for (const Cursor &c : viewCursors())
         if (c.hasSelection()) n += m_doc->buffer().text(c.start(), c.end()).size();
     return n;
 }
@@ -410,6 +451,8 @@ void CodeView::restartBlink()
 void CodeView::focusInEvent(QFocusEvent *e)
 {
     QQuickPaintedItem::focusInEvent(e);
+    claimCursors();
+    emitCursorInfo();
     restartBlink();
     update();
 }
@@ -423,7 +466,7 @@ void CodeView::focusOutEvent(QFocusEvent *e)
 
 void CodeView::ensureCursorVisible()
 {
-    if (!m_doc || height() <= 0) return;
+    if (!m_doc || height() <= 0 || !ownsCursors()) return;
     const TextPos p = m_doc->primary().pos;
     const qreal y = p.line * m_lineHeight;
     const qreal margin = qMin<qreal>(m_lineHeight * 3, height() / 3);
@@ -442,8 +485,44 @@ void CodeView::ensureCursorVisible()
 void CodeView::goToLine(int line)
 {
     if (!m_doc) return;
+    claimCursors();
     m_doc->setCursor({qBound(0, line, m_doc->lineCount() - 1), 0});
     scrollToTarget(m_doc->primary().pos.line * m_lineHeight - height() / 3, false);
+}
+
+void CodeView::goToPosition(int line, int column)
+{
+    if (!m_doc) return;
+    claimCursors();
+    const int l = qBound(0, line, m_doc->lineCount() - 1);
+    m_doc->setCursor({l, m_doc->colForVisual(l, qMax(0, column))});
+    scrollToTarget(l * m_lineHeight - height() / 3, false);
+}
+
+bool CodeView::runAction(const QString &name)
+{
+    if (!m_doc) return false;
+    claimCursors();
+    Document &d = *m_doc;
+    if (name == QLatin1String("undo")) d.undo();
+    else if (name == QLatin1String("redo")) d.redo();
+    else if (name == QLatin1String("selectAll")) d.selectAll();
+    else if (name == QLatin1String("toggleComment")) { if (m_hl) d.toggleLineComment(m_hl->lineCommentMarker()); }
+    else if (name == QLatin1String("duplicateLineDown")) d.duplicateLines(1);
+    else if (name == QLatin1String("moveLineUp")) d.moveLines(-1);
+    else if (name == QLatin1String("moveLineDown")) d.moveLines(1);
+    else if (name == QLatin1String("deleteLine")) d.deleteLines();
+    else if (name == QLatin1String("addNextOccurrence")) d.addCursorAtNextOccurrence();
+    else if (name == QLatin1String("indent")) d.indent();
+    else if (name == QLatin1String("outdent")) d.outdent();
+    else if (name == QLatin1String("copy")) copy(false);
+    else if (name == QLatin1String("cut")) copy(true);
+    else if (name == QLatin1String("paste")) pasteClipboard();
+    else if (name == QLatin1String("zoomIn")) zoom(1);
+    else if (name == QLatin1String("zoomOut")) zoom(-1);
+    else if (name == QLatin1String("zoomReset")) resetZoom();
+    else return false;
+    return true;
 }
 
 // ---------- clipboard ----------
@@ -499,6 +578,7 @@ void CodeView::updateSelectionClipboard()
 void CodeView::keyPressEvent(QKeyEvent *e)
 {
     if (!m_doc) { e->ignore(); return; }
+    claimCursors();
     const auto mods = e->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
     const bool shift = mods & Qt::ShiftModifier;
     const bool ctrl = mods & Qt::ControlModifier;

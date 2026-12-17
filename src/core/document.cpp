@@ -337,6 +337,13 @@ TextPos Document::shifted(TextPos p, TextPos b, TextPos e)
     return {p.line + (e.line - b.line), p.col};
 }
 
+TextPos Document::mapThroughEdit(TextPos p, TextPos a, TextPos b, TextPos e)
+{
+    if (p < a) return p;
+    if (p < b) return a;
+    return shifted(p, b, e);
+}
+
 void Document::setModifiedState(bool before)
 {
     if (before != isModified()) emit modifiedChanged(isModified());
@@ -402,6 +409,7 @@ void Document::applyEdits(const QVector<Edit> &rawEdits, Kind kind)
         const TextPos e = m_buf.insert(a, ed.text);
         g.ops.append(op);
         emit linesReplaced(a.line, b.line - a.line + 1, e.line - a.line + 1);
+        emit textEdited(a, b, e);
         const TextPos caret = stepBack(e, ed.caretBack);
         after[i].pos = caret;
         after[i].anchor = ed.anchorBack >= 0 ? stepBack(e, ed.anchorBack) : caret;
@@ -434,6 +442,7 @@ void Document::applyRaw(const QVector<Edit> &edits, Kind kind, const QVector<Cur
         const TextPos e = m_buf.insert(a, edits[i].text);
         g.ops.append(op);
         emit linesReplaced(a.line, b.line - a.line + 1, e.line - a.line + 1);
+        emit textEdited(a, b, e);
         for (Cursor &c : after) {
             const TextPos selStart = c.start();
             const auto map = [&](TextPos p) {
@@ -737,6 +746,7 @@ void Document::undo()
         m_buf.remove(op.at, end);
         const TextPos e = m_buf.insert(op.at, op.removed);
         emit linesReplaced(op.at.line, end.line - op.at.line + 1, e.line - op.at.line + 1);
+        emit textEdited(op.at, end, e);
     }
     m_cursors = g.before;
     m_primary = g.primaryBefore;
@@ -757,6 +767,7 @@ void Document::redo()
         m_buf.remove(op.at, end);
         const TextPos e = m_buf.insert(op.at, op.inserted);
         emit linesReplaced(op.at.line, end.line - op.at.line + 1, e.line - op.at.line + 1);
+        emit textEdited(op.at, end, e);
     }
     m_cursors = g.after;
     m_primary = g.primaryAfter;

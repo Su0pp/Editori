@@ -60,7 +60,7 @@ public:
     qreal lineHeight() const { return m_lineHeight; }
     int cursorLine() const;
     int cursorColumn() const;
-    int cursorCount() const { return m_doc ? int(m_doc->cursors().size()) : 0; }
+    int cursorCount() const { return m_doc ? int(viewCursors().size()) : 0; }
     int selectedChars() const;
 
     void paint(QPainter *p) override;
@@ -68,7 +68,13 @@ public:
     Q_INVOKABLE void zoom(int steps);
     Q_INVOKABLE void resetZoom();
     Q_INVOKABLE void goToLine(int line);
+    Q_INVOKABLE void goToPosition(int line, int column);
+    // Named editor commands for the command palette (undo, toggleComment, ...).
+    Q_INVOKABLE bool runAction(const QString &name);
     Q_INVOKABLE void ensureCursorVisible();
+    // Make this view's cursors the document's live cursors (done on focus).
+    Q_INVOKABLE void claimCursors();
+    bool ownsCursors() const { return m_doc && m_doc->cursorOwner() == this; }
 
 signals:
     void documentChanged();
@@ -113,8 +119,13 @@ private:
     void updateSelectionClipboard();
     void recomputeLongestLine();
     void emitCursorInfo();
+    const QVector<Cursor> &viewCursors() const { return ownsCursors() ? m_doc->cursors() : m_saved; }
+    const Cursor &viewPrimary() const;
+    void releaseDocument();
 
     QPointer<Document> m_doc;
+    QVector<Cursor> m_saved{Cursor{}};  // this view's cursors while another view owns the doc
+    int m_savedPrimary = 0;
     QPointer<Highlighter> m_hl;
     QFont m_font;
     qreal m_baseFontSize = 11;
@@ -151,6 +162,6 @@ private:
     QColor m_indentGuideColor{"#292e42"};
 
     static constexpr int kMaxPaintedChars = 10000;
-    static constexpr qreal kWheelLines = 5.0;      // lines per mouse-wheel notch
-    static constexpr qreal kTouchpadScale = 2.0;   // touchpad pixel multiplier
+    static constexpr qreal kWheelLines = 6.0;      // lines per mouse-wheel notch
+    static constexpr qreal kTouchpadScale = 2.4;   // touchpad pixel multiplier
 };
