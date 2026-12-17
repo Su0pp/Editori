@@ -1,0 +1,769 @@
+#include "codeview.h"
+#include "highlighter.h"
+#include <QClipboard>
+#include <QCursor>
+#include <QFontDatabase>
+#include <QFontMetricsF>
+#include <QGuiApplication>
+#include <QInputMethodEvent>
+#include <QKeyEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QStyleHints>
+#include <QTextLayout>
+#include <QtMath>
+
+static QString pickMonospaceFamily()
+{
+    const QStringList preferred = {
+        QStringLiteral("JetBrains Mono"), QStringLiteral("JetBrainsMono Nerd Font"),
+        QStringLiteral("Fira Code"), QStringLiteral("Cascadia Code"), QStringLiteral("Iosevka"),
+        QStringLiteral("Source Code Pro"), QStringLiteral("Hack"), QStringLiteral("DejaVu Sans Mono"),
+    };
+    const QStringList available = QFontDatabase::families();
+    for (const QString &f : preferred)
+        if (available.contains(f)) return f;
+    return QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
+}
+
+CodeView::CodeView(QQuickItem *parent) : QQuickPaintedItem(parent)
+{
+    setFlag(ItemAcceptsInputMethod, true);
+    setFlag(ItemIsFocusScope, false);
+    setAcceptedMouseButtons(Qt::LeftButton | Qt::MiddleButton);
+    setAcceptHoverEvents(false);
+    setActiveFocusOnTab(true);
+    setAntialiasing(true);
+    setCursor(Qt::IBeamCursor);
+    setFillColor(Qt::transparent);
+
+    m_font.setFamily(pickMonospaceFamily());
+    m_font.setPointSizeF(m_baseFontSize);
+    m_font.setStyleHint(QFont::Monospace);
+    m_font.setFixedPitch(true);
+    m_font.setHintingPreference(QFont::PreferNoHinting);
+    updateMetrics();
+
+    m_blink.setInterval(530);
+    connect(&m_blink, &QTimer::timeout, this, [this] { m_caretVisible = !m_caretVisible; update(); });
+    m_smooth.setInterval(8);  // smooth-scroll tick; each tick closes 35% of the gap
+    connect(&m_smooth, &QTimer::timeout, this, &CodeView::onSmoothTick);
+    m_autoScroll.setInterval(30);
+    connect(&m_autoScroll, &QTimer::timeout, this, &CodeView::onAutoScroll);
+}
+
+CodeView::~CodeView() = default;
+
+// ---------- setup ----------
+
+void CodeView::setDocumentObject(QObject *o)
+{
+    auto *d = qobject_cast<Document *>(o);
+    if (d == m_doc) return;
+    if (m_doc) disconnect(m_doc, nullptr, this, nullptr);
+    m_doc = d;
+    if (m_doc) {
+        connect(m_doc, &Document::contentsChanged, this, [this] {
+            invalidateLayouts();
+            recomputeLongestLine();
+            updateMetrics();
+            update();
+        });
+        connect(m_doc, &Document::reset, this, [this] {
+            m_contentY = m_targetY = 0;
+            m_contentX = 0;
+            emit contentYChanged();
+            emit contentXChanged();
+        });
+        connect(m_doc, &Document::cursorsChanged, this, [this] {
+            if (m_drag == DragNone) ensureCursorVisible();
+            restartBlink();
+            emitCursorInfo();
+            updateSelectionClipboard();
+            update();
+        });
+    }
+    m_contentY = m_targetY = m_contentX = 0;
+    invalidateLayouts();
+    recomputeLongestLine();
+    updateMetrics();
+    emit documentChanged();
+    emit contentYChanged();
+    emitCursorInfo();
+    update();
+}
+
+QObject *CodeView::highlighterObject() const { return m_hl; }
+
+void CodeView::setHighlighterObject(QObject *o)
+{
+    auto *h = qobject_cast<Highlighter *>(o);
+    if (h == m_hl) return;
+    if (m_hl) disconnect(m_hl, nullptr, this, nullptr);
+    m_hl = h;
+    if (m_hl) connect(m_hl, &Highlighter::definitionChanged, this, [this] { invalidateLayouts(); update(); });
+    invalidateLayouts();
+    emit highlighterChanged();
+    update();
+}
+
+void CodeView::setFontSize(qreal s)
+{
+    s = qBound<qreal>(6, s, 48);
+    if (qFuzzyCompare(s, m_font.pointSizeF())) return;
+    const qreal topLine = m_contentY / m_lineHeight;
+    m_font.setPointSizeF(s);
+    updateMetrics();
+    invalidateLayouts();
+    setContentY(topLine * m_lineHeight);
+    m_targetY = m_contentY;
+    emit fontChanged();
+    update();
+}
+
+void CodeView::setFontFamily(const QString &f)
+{
+    if (f.isEmpty() || f == m_font.family()) return;
+    m_font.setFamily(f);
+    updateMetrics();
+    invalidateLayouts();
+    emit fontChanged();
+    update();
+}
+
+void CodeView::zoom(int steps) { setFontSize(m_font.pointSizeF() + steps); }
+void CodeView::resetZoom() { setFontSize(m_baseFontSize); }
+
+void CodeView::updateMetrics()
+{
+    const QFontMetricsF fm(m_font);
+    const qreal oldLh = m_lineHeight, oldGutter = m_gutterWidth;
+    m_lineHeight = qCeil(fm.height() * 1.45);
+    m_charWidth = fm.horizontalAdvance(QLatin1Char('M'));
+    m_ascentPad = (m_lineHeight - fm.height()) / 2.0;
+    const int lines = m_doc ? m_doc->lineCount() : 1;
+    const int digits = qMax(3, int(QString::number(lines).size()));
+    m_gutterWidth = qRound(m_charWidth * (digits + 2.5) + 12);
+    if (m_doc) m_doc->setPageLines(qMax(1, int(height() / m_lineHeight) - 1));
+    if (oldLh != m_lineHeight || oldGutter != m_gutterWidth) emit fontChanged();
+    emit contentSizeChanged();
+}
+
+void CodeView::geometryChange(const QRectF &n, const QRectF &o)
+{
+    QQuickPaintedItem::geometryChange(n, o);
+    updateMetrics();
+    setContentY(m_contentY);
+}
+
+void CodeView::invalidateLayouts() { m_layouts.clear(); }
+
+void CodeView::recomputeLongestLine()
+{
+    m_longestLine = 0;
+    if (!m_doc) return;
+    for (const QString &l : m_doc->buffer().lines())
+        m_longestLine = qMax(m_longestLine, int(qMin<qsizetype>(l.size(), kMaxPaintedChars)));
+}
+
+qreal CodeView::contentHeight() const
+{
+    const int lines = m_doc ? m_doc->lineCount() : 1;
+    return lines * m_lineHeight + qMax<qreal>(0, height() - m_lineHeight * 3);
+}
+
+qreal CodeView::contentWidth() const
+{
+    return (m_longestLine + 4) * m_charWidth;
+}
+
+void CodeView::setContentY(qreal y)
+{
+    y = qBound<qreal>(0, y, qMax<qreal>(0, contentHeight() - height()));
+    if (qFuzzyCompare(y + 1, m_contentY + 1)) return;
+    m_contentY = y;
+    if (!m_smooth.isActive()) m_targetY = y;
+    emit contentYChanged();
+    update();
+}
+
+void CodeView::setContentX(qreal x)
+{
+    x = qBound<qreal>(0, x, qMax<qreal>(0, contentWidth() - textAreaWidth()));
+    if (qFuzzyCompare(x + 1, m_contentX + 1)) return;
+    m_contentX = x;
+    emit contentXChanged();
+    update();
+}
+
+void CodeView::scrollToTarget(qreal y, bool smooth)
+{
+    m_targetY = qBound<qreal>(0, y, qMax<qreal>(0, contentHeight() - height()));
+    if (!smooth) { m_smooth.stop(); setContentY(m_targetY); return; }
+    if (!m_smooth.isActive()) m_smooth.start();
+}
+
+void CodeView::onSmoothTick()
+{
+    const qreal d = m_targetY - m_contentY;
+    if (qAbs(d) < 0.5) {
+        m_smooth.stop();
+        setContentY(m_targetY);
+        return;
+    }
+    const qreal next = m_contentY + d * 0.35;
+    m_contentY = qBound<qreal>(0, next, qMax<qreal>(0, contentHeight() - height()));
+    emit contentYChanged();
+    update();
+}
+
+// ---------- layout / geometry ----------
+
+QTextLayout *CodeView::layoutFor(int line)
+{
+    auto it = m_layouts.find(line);
+    if (it != m_layouts.end()) return it->second.layout.get();
+    if (m_layouts.size() > 600) m_layouts.clear();
+    QString text = m_doc->line(line);
+    if (text.size() > kMaxPaintedChars) text.truncate(kMaxPaintedChars);
+    auto layout = std::make_unique<QTextLayout>(text, m_font);
+    QTextOption opt;
+    opt.setWrapMode(QTextOption::NoWrap);
+    opt.setTabStopDistance(m_charWidth * m_doc->tabWidth());
+    opt.setFlags(QTextOption::IncludeTrailingSpaces);
+    layout->setTextOption(opt);
+    layout->setCacheEnabled(true);
+    if (m_hl) {
+        QVector<QTextLayout::FormatRange> fr = m_hl->formats(line);
+        if (text.size() == m_doc->line(line).size()) layout->setFormats(fr);
+        else {
+            QVector<QTextLayout::FormatRange> clipped;
+            for (auto r : fr) {
+                if (r.start >= text.size()) continue;
+                r.length = qMin(r.length, int(text.size()) - r.start);
+                clipped.append(r);
+            }
+            layout->setFormats(clipped);
+        }
+    }
+    layout->beginLayout();
+    QTextLine tl = layout->createLine();
+    if (tl.isValid()) { tl.setLineWidth(1e7); tl.setPosition(QPointF(0, 0)); }
+    layout->endLayout();
+    QTextLayout *raw = layout.get();
+    m_layouts.emplace(line, LineLayout{text, std::move(layout)});
+    return raw;
+}
+
+qreal CodeView::xForPos(TextPos p)
+{
+    QTextLayout *l = layoutFor(p.line);
+    const QTextLine tl = l->lineAt(0);
+    if (!tl.isValid()) return 0;
+    const int len = l->text().size();
+    if (p.col <= len) return tl.cursorToX(p.col);
+    return tl.cursorToX(len) + (p.col - len) * m_charWidth;
+}
+
+TextPos CodeView::posAt(QPointF pt)
+{
+    if (!m_doc) return {};
+    int line = int(qFloor((pt.y() + m_contentY) / m_lineHeight));
+    if (line < 0) return {0, 0};
+    if (line >= m_doc->lineCount()) return m_doc->buffer().endPos();
+    const qreal x = pt.x() - textLeft() + m_contentX;
+    QTextLayout *l = layoutFor(line);
+    const QTextLine tl = l->lineAt(0);
+    int col = tl.isValid() ? tl.xToCursor(qMax<qreal>(0, x), QTextLine::CursorBetweenCharacters) : 0;
+    return {line, col};
+}
+
+// ---------- painting ----------
+
+static void roundedRect(QPainter *p, const QRectF &r, qreal radius, const QColor &c)
+{
+    QPainterPath path;
+    path.addRoundedRect(r, radius, radius);
+    p->fillPath(path, c);
+}
+
+void CodeView::paint(QPainter *p)
+{
+    if (!m_doc) return;
+    p->setRenderHint(QPainter::Antialiasing, true);
+    p->setRenderHint(QPainter::TextAntialiasing, true);
+
+    const int first = qMax(0, int(m_contentY / m_lineHeight));
+    const int last = qMin(m_doc->lineCount() - 1, int((m_contentY + height()) / m_lineHeight) + 1);
+    const qreal tx = textLeft() - m_contentX;
+    const bool focused = hasActiveFocus();
+    const auto &cursors = m_doc->cursors();
+
+    // Current-line highlight (lines with an empty-selection caret).
+    QSet<int> caretLines;
+    for (const Cursor &c : cursors) caretLines.insert(c.pos.line);
+    for (const Cursor &c : cursors) {
+        if (c.hasSelection() || c.pos.line < first || c.pos.line > last) continue;
+        const qreal y = c.pos.line * m_lineHeight - m_contentY;
+        roundedRect(p, QRectF(6, y, width() - 12, m_lineHeight), m_lineHeight / 2.2,
+                    focused ? m_currentLineColor : m_currentLineColor.darker(115));
+    }
+
+    p->save();
+    p->setClipRect(QRectF(textLeft() - 4, 0, width() - textLeft() + 4, height()));
+
+    // Indent guides.
+    QPen guide(m_indentGuideColor, 1);
+    p->setPen(guide);
+    const int tw = m_doc->tabWidth();
+    for (int line = first; line <= last; ++line) {
+        const QString &s = m_doc->line(line);
+        int ws = 0;
+        while (ws < s.size() && (s.at(ws) == QLatin1Char(' ') || s.at(ws) == QLatin1Char('\t'))) ++ws;
+        int vis = (ws == s.size()) ? 0 : m_doc->visualCol(line, ws);
+        if (ws == s.size()) {  // blank line: continue guides from the next non-blank line
+            for (int n = line + 1; n < qMin(m_doc->lineCount(), line + 50); ++n) {
+                const QString &t = m_doc->line(n);
+                int w = 0;
+                while (w < t.size() && t.at(w).isSpace()) ++w;
+                if (w < t.size()) { vis = m_doc->visualCol(n, w); break; }
+            }
+        }
+        const qreal y = line * m_lineHeight - m_contentY;
+        for (int g = tw; g < vis; g += tw) {
+            const qreal x = qRound(tx + g * m_charWidth) + 0.5;
+            p->drawLine(QPointF(x, y), QPointF(x, y + m_lineHeight));
+        }
+    }
+
+    // Selections.
+    for (const Cursor &c : cursors) {
+        if (!c.hasSelection()) continue;
+        const TextPos s = c.start(), e = c.end();
+        for (int line = qMax(s.line, first); line <= qMin(e.line, last); ++line) {
+            const qreal x0 = tx + (line == s.line ? xForPos(s) : 0);
+            qreal x1 = tx + (line == e.line ? xForPos(e) : xForPos({line, int(m_doc->line(line).size())}) + m_charWidth * 0.6);
+            if (x1 <= x0) x1 = x0 + m_charWidth * 0.4;
+            const qreal y = line * m_lineHeight - m_contentY;
+            roundedRect(p, QRectF(x0, y + 1, x1 - x0, m_lineHeight - 2), 5, m_selectionColor);
+        }
+    }
+
+    // Text.
+    p->setPen(m_textColor);
+    for (int line = first; line <= last; ++line) {
+        QTextLayout *l = layoutFor(line);
+        const qreal y = line * m_lineHeight - m_contentY + m_ascentPad;
+        l->draw(p, QPointF(tx, y));
+    }
+
+    // Carets.
+    if (focused && m_caretVisible) {
+        for (const Cursor &c : cursors) {
+            if (c.pos.line < first || c.pos.line > last) continue;
+            const qreal x = tx + xForPos(c.pos);
+            const qreal y = c.pos.line * m_lineHeight - m_contentY;
+            roundedRect(p, QRectF(x - 1, y + 3, 2.2, m_lineHeight - 6), 1.1, m_caretColor);
+        }
+    }
+    p->restore();
+
+    // Gutter line numbers.
+    QFont nf = m_font;
+    nf.setPointSizeF(m_font.pointSizeF() * 0.92);
+    p->setFont(nf);
+    const QFontMetricsF nfm(nf);
+    for (int line = first; line <= last; ++line) {
+        const bool cur = caretLines.contains(line);
+        p->setPen(cur ? m_currentLineNumberColor : m_lineNumberColor);
+        const qreal y = line * m_lineHeight - m_contentY;
+        const QRectF r(0, y, m_gutterWidth - m_charWidth * 1.6, m_lineHeight);
+        p->drawText(r, Qt::AlignRight | Qt::AlignVCenter, QString::number(line + 1));
+    }
+}
+
+// ---------- cursor info / blink ----------
+
+int CodeView::cursorLine() const { return m_doc ? m_doc->primary().pos.line + 1 : 0; }
+int CodeView::cursorColumn() const
+{
+    return m_doc ? m_doc->visualCol(m_doc->primary().pos.line, m_doc->primary().pos.col) + 1 : 0;
+}
+
+int CodeView::selectedChars() const
+{
+    if (!m_doc) return 0;
+    int n = 0;
+    for (const Cursor &c : m_doc->cursors())
+        if (c.hasSelection()) n += m_doc->buffer().text(c.start(), c.end()).size();
+    return n;
+}
+
+void CodeView::emitCursorInfo() { emit cursorInfoChanged(); }
+
+void CodeView::restartBlink()
+{
+    m_caretVisible = true;
+    if (hasActiveFocus()) m_blink.start();
+}
+
+void CodeView::focusInEvent(QFocusEvent *e)
+{
+    QQuickPaintedItem::focusInEvent(e);
+    restartBlink();
+    update();
+}
+
+void CodeView::focusOutEvent(QFocusEvent *e)
+{
+    QQuickPaintedItem::focusOutEvent(e);
+    m_blink.stop();
+    update();
+}
+
+void CodeView::ensureCursorVisible()
+{
+    if (!m_doc || height() <= 0) return;
+    const TextPos p = m_doc->primary().pos;
+    const qreal y = p.line * m_lineHeight;
+    const qreal margin = qMin<qreal>(m_lineHeight * 3, height() / 3);
+    qreal target = m_smooth.isActive() ? m_targetY : m_contentY;
+    if (y < target + margin) target = y - margin;
+    else if (y + m_lineHeight > target + height() - margin) target = y + m_lineHeight - height() + margin;
+    if (target != (m_smooth.isActive() ? m_targetY : m_contentY)) scrollToTarget(target, false);
+
+    const qreal x = xForPos(p);
+    const qreal w = textAreaWidth();
+    const qreal hm = m_charWidth * 4;
+    if (x < m_contentX + hm) setContentX(x - hm);
+    else if (x > m_contentX + w - hm) setContentX(x - w + hm);
+}
+
+void CodeView::goToLine(int line)
+{
+    if (!m_doc) return;
+    m_doc->setCursor({qBound(0, line, m_doc->lineCount() - 1), 0});
+    scrollToTarget(m_doc->primary().pos.line * m_lineHeight - height() / 3, false);
+}
+
+// ---------- clipboard ----------
+
+void CodeView::copy(bool cut)
+{
+    if (!m_doc) return;
+    QString text = m_doc->selectedText();
+    const bool anySelection = std::any_of(m_doc->cursors().begin(), m_doc->cursors().end(),
+                                          [](const Cursor &c) { return c.hasSelection(); });
+    if (!anySelection) {
+        QStringList lines;
+        for (const Cursor &c : m_doc->cursors()) lines << m_doc->line(c.pos.line);
+        text = lines.join(QLatin1Char('\n')) + QLatin1Char('\n');
+        m_lineCopy = text;
+        QGuiApplication::clipboard()->setText(text);
+        if (cut) m_doc->deleteLines();
+        return;
+    }
+    m_lineCopy.clear();
+    QGuiApplication::clipboard()->setText(text);
+    if (cut) m_doc->deleteSelections();
+}
+
+void CodeView::pasteClipboard(bool selectionClipboard)
+{
+    if (!m_doc) return;
+    const QString text = QGuiApplication::clipboard()->text(selectionClipboard ? QClipboard::Selection : QClipboard::Clipboard);
+    if (text.isEmpty()) return;
+    const bool anySelection = std::any_of(m_doc->cursors().begin(), m_doc->cursors().end(),
+                                          [](const Cursor &c) { return c.hasSelection(); });
+    if (!selectionClipboard && !anySelection && !m_lineCopy.isEmpty() && text == m_lineCopy
+        && m_doc->cursors().size() == 1) {
+        // Whole-line paste goes above the current line, like VS Code.
+        const Cursor c = m_doc->primary();
+        m_doc->setCursor({c.pos.line, 0});
+        m_doc->paste(text);
+        m_doc->setCursor({c.pos.line + int(text.count(QLatin1Char('\n'))), c.pos.col});
+        return;
+    }
+    m_doc->paste(text);
+}
+
+void CodeView::updateSelectionClipboard()
+{
+    if (!m_doc || !QGuiApplication::clipboard()->supportsSelection()) return;
+    const QString t = m_doc->selectedText();
+    if (!t.isEmpty()) QGuiApplication::clipboard()->setText(t, QClipboard::Selection);
+}
+
+// ---------- keyboard ----------
+
+void CodeView::keyPressEvent(QKeyEvent *e)
+{
+    if (!m_doc) { e->ignore(); return; }
+    const auto mods = e->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+    const bool shift = mods & Qt::ShiftModifier;
+    const bool ctrl = mods & Qt::ControlModifier;
+    const bool alt = mods & Qt::AltModifier;
+    const int key = e->key();
+    Document &d = *m_doc;
+    restartBlink();
+
+    auto move = [&](Document::Move m) { d.moveCursors(m, shift); };
+
+    switch (key) {
+    case Qt::Key_Left: move(ctrl ? Document::WordLeft : Document::Left); return;
+    case Qt::Key_Right: move(ctrl ? Document::WordRight : Document::Right); return;
+    case Qt::Key_Up:
+        if (alt && shift) { d.duplicateLines(-1); return; }
+        if (alt) { d.moveLines(-1); return; }
+        if (ctrl && shift) { d.addCursorAbove(); return; }
+        if (ctrl) { scrollToTarget(m_targetY - m_lineHeight, true); return; }
+        move(Document::Up); return;
+    case Qt::Key_Down:
+        if (alt && shift) { d.duplicateLines(1); return; }
+        if (alt) { d.moveLines(1); return; }
+        if (ctrl && shift) { d.addCursorBelow(); return; }
+        if (ctrl) { scrollToTarget(m_targetY + m_lineHeight, true); return; }
+        move(Document::Down); return;
+    case Qt::Key_Home: move(ctrl ? Document::DocStart : Document::LineStart); return;
+    case Qt::Key_End: move(ctrl ? Document::DocEnd : Document::LineEnd); return;
+    case Qt::Key_PageUp: move(Document::PageUp); return;
+    case Qt::Key_PageDown: move(Document::PageDown); return;
+    case Qt::Key_Escape:
+        if (d.cursors().size() > 1 || d.primary().hasSelection()) { d.collapseToPrimary(); return; }
+        e->ignore(); return;
+    case Qt::Key_Return: case Qt::Key_Enter:
+        if (ctrl && shift) { d.moveCursors(Document::Up, false); d.moveCursors(Document::LineEnd, false); d.newline(); return; }
+        if (ctrl) { d.moveCursors(Document::LineEnd, false); d.newline(); return; }
+        d.newline(); return;
+    case Qt::Key_Backspace:
+        if (ctrl && !d.primary().hasSelection()) { d.moveCursors(Document::WordLeft, true); d.deleteSelections(); return; }
+        d.backspace(); return;
+    case Qt::Key_Delete:
+        if (shift && !ctrl) { copy(true); return; }
+        if (ctrl && !d.primary().hasSelection()) { d.moveCursors(Document::WordRight, true); d.deleteSelections(); return; }
+        d.del(); return;
+    case Qt::Key_Tab: d.indent(); return;
+    case Qt::Key_Backtab: d.outdent(); return;
+    case Qt::Key_Insert:
+        if (ctrl) { copy(false); return; }
+        if (shift) { pasteClipboard(); return; }
+        break;
+    default: break;
+    }
+
+    if (ctrl && !alt) {
+        switch (key) {
+        case Qt::Key_A: d.selectAll(); return;
+        case Qt::Key_C: copy(false); return;
+        case Qt::Key_X: copy(true); return;
+        case Qt::Key_V: pasteClipboard(); return;
+        case Qt::Key_Z: if (shift) d.redo(); else d.undo(); return;
+        case Qt::Key_Y: d.redo(); return;
+        case Qt::Key_D: d.addCursorAtNextOccurrence(); return;
+        case Qt::Key_L: {
+            const Cursor c = d.primary();
+            d.selectLines(c.start().line, c.end().line > c.start().line && c.end().col == 0 ? c.end().line : c.end().line);
+            return;
+        }
+        case Qt::Key_K: if (shift) { d.deleteLines(); return; } break;
+        case Qt::Key_Slash: case Qt::Key_NumberSign:
+            if (m_hl) d.toggleLineComment(m_hl->lineCommentMarker());
+            return;
+        case Qt::Key_BracketRight: d.indent(); return;
+        case Qt::Key_BracketLeft: d.outdent(); return;
+        case Qt::Key_Plus: case Qt::Key_Equal: zoom(1); return;
+        case Qt::Key_Minus: zoom(-1); return;
+        case Qt::Key_0: resetZoom(); return;
+        default: break;
+        }
+        e->ignore();  // let application shortcuts (Ctrl+S, Ctrl+O...) handle it
+        return;
+    }
+
+    const QString text = e->text();
+    if (!text.isEmpty() && !(mods & (Qt::ControlModifier | Qt::MetaModifier))) {
+        bool printable = true;
+        for (QChar ch : text)
+            if (!ch.isPrint() && ch != QLatin1Char('\t')) printable = false;
+        if (printable) { d.type(text); return; }
+    }
+    e->ignore();
+}
+
+void CodeView::inputMethodEvent(QInputMethodEvent *e)
+{
+    if (m_doc && !e->commitString().isEmpty()) m_doc->type(e->commitString());
+    e->accept();
+}
+
+QVariant CodeView::inputMethodQuery(Qt::InputMethodQuery q) const
+{
+    switch (q) {
+    case Qt::ImEnabled: return true;
+    case Qt::ImCursorRectangle: {
+        if (!m_doc) return QRectF();
+        auto *self = const_cast<CodeView *>(this);
+        const TextPos p = m_doc->primary().pos;
+        return QRectF(textLeft() - m_contentX + self->xForPos(p), p.line * m_lineHeight - m_contentY, 2, m_lineHeight);
+    }
+    case Qt::ImFont: return m_font;
+    case Qt::ImHints: return int(Qt::ImhMultiLine | Qt::ImhNoPredictiveText);
+    default: return QQuickPaintedItem::inputMethodQuery(q);
+    }
+}
+
+// ---------- mouse ----------
+
+void CodeView::mousePressEvent(QMouseEvent *e)
+{
+    if (!m_doc) return;
+    forceActiveFocus(Qt::MouseFocusReason);
+    const QPointF pt = e->position();
+    if (e->button() == Qt::MiddleButton) {
+        m_doc->setCursor(posAt(pt));
+        pasteClipboard(true);
+        return;
+    }
+    const int dblInterval = QGuiApplication::styleHints()->mouseDoubleClickInterval();
+    if (m_clickTimer.isValid() && m_clickTimer.elapsed() < dblInterval
+        && QLineF(pt, m_clickPos).length() < 6) ++m_clickCount;
+    else m_clickCount = 1;
+    m_clickTimer.restart();
+    m_clickPos = pt;
+
+    const TextPos p = posAt(pt);
+    const bool alt = e->modifiers() & Qt::AltModifier;
+    const bool shift = e->modifiers() & Qt::ShiftModifier;
+    m_dragBase.clear();
+    if (alt) {
+        m_dragBase = m_doc->cursors();
+        if (m_clickCount == 1) m_doc->addCursor(p);
+    }
+
+    if (pt.x() < textLeft() - 4) {  // gutter: select whole line(s)
+        m_drag = DragLine;
+        m_dragOrigin = Cursor{p, p, -1};
+        m_doc->selectLines(p.line, p.line);
+    } else if (m_clickCount >= 3) {
+        m_drag = DragLine;
+        m_dragOrigin = Cursor{p, p, -1};
+        m_doc->selectLines(p.line, p.line);
+    } else if (m_clickCount == 2) {
+        m_drag = DragWord;
+        const auto r = m_doc->wordRange(p.line, p.col);
+        m_dragOrigin = Cursor{{p.line, r.second}, {p.line, r.first}, -1};
+        if (alt) { QVector<Cursor> cs = m_dragBase; cs.append(m_dragOrigin); m_doc->setCursors(cs); }
+        else m_doc->setCursors({m_dragOrigin});
+    } else if (shift) {
+        m_drag = DragChar;
+        Cursor c = m_doc->primary();
+        c.pos = p;
+        m_dragOrigin = Cursor{c.anchor, c.anchor, -1};
+        m_doc->setCursors({c});
+    } else {
+        m_drag = DragChar;
+        m_dragOrigin = Cursor{p, p, -1};
+        if (!alt) m_doc->setCursor(p);
+    }
+    m_lastMouse = pt;
+    restartBlink();
+    e->accept();
+}
+
+void CodeView::mouseDoubleClickEvent(QMouseEvent *e)
+{
+    mousePressEvent(e);  // click counting is handled in mousePressEvent
+}
+
+void CodeView::extendDrag(QPointF pt)
+{
+    if (!m_doc || m_drag == DragNone) return;
+    const TextPos p = posAt(pt);
+    Cursor c;
+    switch (m_drag) {
+    case DragChar:
+        c = Cursor{p, m_dragOrigin.anchor, -1};
+        break;
+    case DragWord: {
+        const auto r = m_doc->wordRange(p.line, p.col);
+        const TextPos ws{p.line, r.first}, we{p.line, r.second};
+        if (p < m_dragOrigin.start()) c = Cursor{ws, m_dragOrigin.end(), -1};
+        else c = Cursor{qMax(we, m_dragOrigin.end()), m_dragOrigin.start(), -1};
+        break;
+    }
+    case DragLine: {
+        const int a = m_dragOrigin.pos.line;
+        const auto lineEnd = [&](int l) {
+            return l + 1 < m_doc->lineCount() ? TextPos{l + 1, 0} : TextPos{l, int(m_doc->line(l).size())};
+        };
+        if (p.line < a) c = Cursor{{p.line, 0}, lineEnd(a), -1};
+        else c = Cursor{lineEnd(p.line), {a, 0}, -1};
+        break;
+    }
+    default: return;
+    }
+    if (!m_dragBase.isEmpty()) {
+        QVector<Cursor> cs = m_dragBase;
+        cs.append(c);
+        m_doc->setCursors(cs);
+    } else {
+        m_doc->setCursors({c});
+    }
+}
+
+void CodeView::mouseMoveEvent(QMouseEvent *e)
+{
+    m_lastMouse = e->position();
+    extendDrag(m_lastMouse);
+    const bool outside = m_lastMouse.y() < 0 || m_lastMouse.y() > height()
+        || m_lastMouse.x() > width() || m_lastMouse.x() < textLeft();
+    if (outside && !m_autoScroll.isActive()) m_autoScroll.start();
+    else if (!outside) m_autoScroll.stop();
+}
+
+void CodeView::onAutoScroll()
+{
+    if (m_drag == DragNone) { m_autoScroll.stop(); return; }
+    const qreal y = m_lastMouse.y();
+    if (y < 0) setContentY(m_contentY - qMin<qreal>(-y, 300) * 0.5 - 4);
+    else if (y > height()) setContentY(m_contentY + qMin<qreal>(y - height(), 300) * 0.5 + 4);
+    const qreal x = m_lastMouse.x();
+    if (x > width()) setContentX(m_contentX + (x - width()) * 0.5 + 4);
+    else if (x < textLeft()) setContentX(m_contentX - (textLeft() - x) * 0.5 - 4);
+    m_targetY = m_contentY;
+    extendDrag(m_lastMouse);
+}
+
+void CodeView::mouseReleaseEvent(QMouseEvent *e)
+{
+    Q_UNUSED(e)
+    m_drag = DragNone;
+    m_dragBase.clear();
+    m_autoScroll.stop();
+}
+
+void CodeView::wheelEvent(QWheelEvent *e)
+{
+    if (e->modifiers() & Qt::ControlModifier) {
+        const int steps = e->angleDelta().y() / 120;
+        if (steps) zoom(steps);
+        e->accept();
+        return;
+    }
+    QPoint pixel = e->pixelDelta();
+    QPoint angle = e->angleDelta();
+    if (e->modifiers() & Qt::ShiftModifier) { pixel = pixel.transposed(); angle = angle.transposed(); }
+    if (!pixel.isNull()) {
+        m_smooth.stop();
+        setContentY(m_contentY - pixel.y() * kTouchpadScale);
+        setContentX(m_contentX - pixel.x() * kTouchpadScale);
+    } else {
+        const qreal linesY = angle.y() / 120.0 * kWheelLines;
+        const qreal linesX = angle.x() / 120.0 * 6.0;
+        if (linesY) scrollToTarget((m_smooth.isActive() ? m_targetY : m_contentY) - linesY * m_lineHeight, true);
+        if (linesX) setContentX(m_contentX - linesX * m_charWidth);
+    }
+    e->accept();
+}
+
+#include "moc_codeview.cpp"

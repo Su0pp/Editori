@@ -1,0 +1,15 @@
+pragma Singleton
+import QtQuick
+
+// 24x24 path data for SvgIcon.
+QtObject {
+    readonly property string folder: "M4 4h5.17c.53 0 1.04.21 1.41.59L12 6h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"
+    readonly property string folderOpen: "M4 4h5.17c.53 0 1.04.21 1.41.59L12 6h7a2 2 0 0 1 2 2v1H7.4a2 2 0 0 0-1.9 1.37L3 18.2V6a2 2 0 0 1 1-2zm3.5 7h14.1a1 1 0 0 1 .95 1.32l-2.1 6.3A2 2 0 0 1 18.55 20H3.9a.5.5 0 0 1-.48-.66l2.18-6.97A2 2 0 0 1 7.5 11z"
+    readonly property string file: "M7 2h6.17c.53 0 1.04.21 1.41.59l4.83 4.83c.38.37.59.88.59 1.41V20a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm6 1.5V8a1 1 0 0 0 1 1h4.5z"
+    readonly property string chevron: "M9.3 6.3a1 1 0 0 1 1.4 0l5 5a1 1 0 0 1 0 1.4l-5 5a1 1 0 0 1-1.4-1.4l4.3-4.3-4.3-4.3a1 1 0 0 1 0-1.4z"
+    readonly property string close: "M6.3 6.3a1 1 0 0 1 1.4 0L12 10.6l4.3-4.3a1 1 0 1 1 1.4 1.4L13.4 12l4.3 4.3a1 1 0 0 1-1.4 1.4L12 13.4l-4.3 4.3a1 1 0 0 1-1.4-1.4L10.6 12 6.3 7.7a1 1 0 0 1 0-1.4z"
+    readonly property string code: "M8.7 6.3a1 1 0 0 1 0 1.4L4.4 12l4.3 4.3a1 1 0 0 1-1.4 1.4l-5-5a1 1 0 0 1 0-1.4l5-5a1 1 0 0 1 1.4 0zm6.6 0a1 1 0 0 1 1.4 0l5 5a1 1 0 0 1 0 1.4l-5 5a1 1 0 0 1-1.4-1.4l4.3-4.3-4.3-4.3a1 1 0 0 1 0-1.4z"
+    readonly property string warning: "M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm0 4.5a1.2 1.2 0 0 0-1.2 1.2v5.1a1.2 1.2 0 0 0 2.4 0V7.7A1.2 1.2 0 0 0 12 6.5zm0 9.3a1.35 1.35 0 1 0 0 2.7 1.35 1.35 0 0 0 0-2.7z"
+    readonly property string collapse: "M5 11h14a1 1 0 0 1 0 2H5a1 1 0 0 1 0-2z"
+    readonly property string save: "M5 3h11.17c.53 0 1.04.21 1.41.59l2.83 2.83c.38.37.59.88.59 1.41V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm2 2v4h8V5zm5 8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"
+}

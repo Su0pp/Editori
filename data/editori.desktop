@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Editori
+GenericName=Code Editor
+Comment=Code editor in Tokyo Night
+Exec=editori %F
+Icon=accessories-text-editor
+Terminal=false
+Categories=Development;TextEditor;IDE;
+MimeType=text/plain;inode/directory;
+StartupWMClass=editori
