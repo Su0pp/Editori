@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- A caret and three lines of code that together read as an "E". -->
+  <rect x="16" y="16" width="480" height="480" rx="128" fill="#1a1b26"/>
+  <rect x="19" y="19" width="474" height="474" rx="125" fill="none" stroke="#292e42" stroke-width="6"/>
+  <rect x="122" y="112" width="44" height="288" rx="22" fill="#7aa2f7"/>
+  <g>
+    <rect x="198" y="112" width="112" height="56" rx="28" fill="#bb9af7"/>
+    <rect x="330" y="112" width="68" height="56" rx="28" fill="#7dcfff"/>
+    <rect x="198" y="228" width="146" height="56" rx="28" fill="#9ece6a"/>
+    <rect x="198" y="344" width="68" height="56" rx="28" fill="#ff9e64"/>
+    <rect x="286" y="344" width="112" height="56" rx="28" fill="#f7768e"/>
+  </g>
+</svg>

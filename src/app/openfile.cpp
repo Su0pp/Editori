@@ -3,6 +3,7 @@
 #include "highlighter.h"
 #include "gitgutter.h"
 #include "diffinfo.h"
+#include "diagnostics.h"
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
@@ -11,8 +12,10 @@
 static constexpr qint64 kMaxFileSize = 64 * 1024 * 1024;
 
 OpenFile::OpenFile(QObject *parent)
-    : QObject(parent), m_doc(new Document(this)), m_hl(new Highlighter(m_doc, this)), m_gutter(new GitGutter(this))
+    : QObject(parent), m_doc(new Document(this)), m_hl(new Highlighter(m_doc, this)), m_gutter(new GitGutter(this)),
+      m_diagnostics(new Diagnostics(this))
 {
+    m_diagnostics->setDocument(m_doc);
     m_gutter->setDocumentObject(m_doc);
     connect(m_doc, &Document::modifiedChanged, this, &OpenFile::modifiedChanged);
     connect(m_hl, &Highlighter::definitionChanged, this, &OpenFile::languageChanged);
@@ -28,6 +31,7 @@ OpenFile::~OpenFile() = default;
 QObject *OpenFile::document() const { return m_doc; }
 QObject *OpenFile::highlighter() const { return m_hl; }
 QObject *OpenFile::gitGutterObject() const { return m_gutter; }
+QObject *OpenFile::diagnosticsObject() const { return m_diagnostics; }
 QObject *OpenFile::diffInfoObject() const { return m_diffInfo; }
 
 void OpenFile::makeDiff(const QString &sourcePath, bool staged)

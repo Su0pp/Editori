@@ -6,6 +6,7 @@
 #include "projectsearch.h"
 #include "terminallist.h"
 #include "gitrepo.h"
+#include "languageservice.h"
 #include "gitgutter.h"
 #include "diffinfo.h"
 #include <QPointer>
@@ -22,14 +23,18 @@
 Workspace::Workspace(QObject *parent)
     : QObject(parent), m_tree(new FileTreeModel(this)), m_index(new FileIndex(this)),
       m_search(new ProjectSearch(this)), m_terminals(new TerminalList(this)), m_git(new GitRepo(this)),
+      m_lang(new LanguageService([this] { return m_files; }, this)),
       m_groupModel(new GroupListModel(&m_groups, this))
 {
+    connect(this, &Workspace::activeChanged, this, [this] { m_lang->setActiveFile(currentFile()); });
+    connect(m_lang, &LanguageService::notice, this, &Workspace::setNotice);
     m_search->setOpenFiles([this] { return m_files; });
     connect(m_tree, &FileTreeModel::rootPathChanged, this, &Workspace::rootChanged);
     connect(m_tree, &FileTreeModel::rootPathChanged, this, [this] {
         m_index->setRoot(rootPath());
         m_search->setRoot(rootPath());
         m_git->setRoot(rootPath());
+        m_lang->setRoot(rootPath());
     });
     // Index or HEAD moved (stage, commit, checkout...): re-read every gutter base and diff.
     connect(m_git, &GitRepo::indexChanged, this, [this] {
@@ -40,6 +45,7 @@ Workspace::Workspace(QObject *parent)
     });
     // Any other refresh can only change the working tree side of unstaged diffs.
     connect(m_git, &GitRepo::statusChanged, this, [this] {
+        m_lang->checkFiles();   // a commit, checkout or pull may have come from a terminal
         for (OpenFile *f : m_files)
             if (f->isDiff() && !f->diffStaged()) refreshDiff(f);
     });
@@ -62,6 +68,7 @@ QObject *Workspace::groupsModel() const { return m_groupModel; }
 QObject *Workspace::projectSearch() const { return m_search; }
 QObject *Workspace::terminals() const { return m_terminals; }
 QObject *Workspace::git() const { return m_git; }
+QObject *Workspace::lang() const { return m_lang; }
 
 void Workspace::updateGutter(OpenFile *f)
 {
@@ -189,6 +196,12 @@ void Workspace::setNotice(const QString &n)
     emit noticeChanged();
 }
 
+void Workspace::refreshFromDisk()
+{
+    m_git->refresh();
+    m_lang->checkFiles();
+}
+
 void Workspace::clearNotice() { setNotice(QString()); }
 
 // ---------- folder ----------
@@ -296,6 +309,7 @@ void Workspace::release(OpenFile *f)
 {
     if (!f || refCount(f) > 0) return;
     m_files.removeAll(f);
+    m_lang->detach(f);
     f->deleteLater();
 }
 
@@ -314,6 +328,7 @@ OpenFile *Workspace::fileForPath(const QString &path, QString *error)
         }
     });
     m_files.append(f);
+    m_lang->attach(f);
     return f;
 }
 
@@ -439,6 +454,8 @@ bool Workspace::saveFileAs(QObject *obj, const QString &pathOrUrl)
     QString error;
     if (!f->saveAs(path, &error)) { setNotice(error); return false; }
     updateGutter(f);
+    m_lang->detach(f);   // the name, and so maybe the language, changed
+    m_lang->attach(f);
     return true;
 }
 

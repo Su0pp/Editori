@@ -11,6 +11,7 @@ class OpenFile;
 class ProjectSearch;
 class TerminalList;
 class GitRepo;
+class LanguageService;
 
 // The open folder, the open files and the editor groups (up to 3, side by side).
 class Workspace : public QObject {
@@ -22,6 +23,7 @@ class Workspace : public QObject {
     Q_PROPERTY(QObject *projectSearch READ projectSearch CONSTANT)
     Q_PROPERTY(QObject *terminals READ terminals CONSTANT)
     Q_PROPERTY(QObject *git READ git CONSTANT)
+    Q_PROPERTY(QObject *lang READ lang CONSTANT)
     Q_PROPERTY(QVariantList groups READ groupsVariant NOTIFY groupsChanged)
     Q_PROPERTY(int groupCount READ groupCount NOTIFY groupsChanged)
     Q_PROPERTY(QObject *groupsModel READ groupsModel CONSTANT)
@@ -42,6 +44,8 @@ public:
     QObject *projectSearch() const;
     QObject *terminals() const;
     QObject *git() const;
+    QObject *lang() const;
+    LanguageService *languageService() const { return m_lang; }
     Q_INVOKABLE int newTerminal();
     int groupCount() const { return m_groups.size(); }
     EditorGroup *group(int i) const { return m_groups.value(i); }
@@ -77,9 +81,11 @@ public:
     Q_INVOKABLE QStringList languages() const;
     Q_INVOKABLE QString relativePath(const QString &path) const;
     Q_INVOKABLE void clearNotice();
+    // The window came to the front: pick up what changed outside Editori.
+    Q_INVOKABLE void refreshFromDisk();
     // Fuzzy-filters display strings; returns [{index, html}] best first.
     Q_INVOKABLE QVariantList fuzzyFilter(const QStringList &items, const QString &query) const;
-    void setNotice(const QString &n);
+    Q_INVOKABLE void setNotice(const QString &n);
 
 signals:
     void rootChanged();
@@ -104,6 +110,7 @@ private:
     ProjectSearch *m_search;
     TerminalList *m_terminals;
     GitRepo *m_git;
+    LanguageService *m_lang;
     QVector<EditorGroup *> m_groups;
     GroupListModel *m_groupModel;
     QVector<OpenFile *> m_files;

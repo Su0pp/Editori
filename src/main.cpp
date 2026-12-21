@@ -5,6 +5,7 @@
 #include <QQuickWindow>
 #include <QTimer>
 #include <QFont>
+#include <QIcon>
 #include "codeview.h"
 #include "svgicon.h"
 #include "workspace.h"
@@ -17,6 +18,7 @@ int main(int argc, char *argv[])
     QGuiApplication::setOrganizationName(QStringLiteral("Editori"));
     QGuiApplication::setApplicationName(QStringLiteral("Editori"));
     QGuiApplication::setDesktopFileName(QStringLiteral("editori"));
+    QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/data/editori.svg")));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
     qmlRegisterType<CodeView>("Editori.Core", 1, 0, "CodeView");

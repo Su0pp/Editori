@@ -12,6 +12,7 @@ class Highlighter;
 class FindController;
 class GitGutter;
 class DiffInfo;
+class Diagnostics;
 class QTextLayout;
 
 // Custom code editor surface: paints only visible lines, handles VS Code-style
@@ -41,6 +42,9 @@ class CodeView : public QQuickPaintedItem {
     Q_PROPERTY(QColor indentGuideColor MEMBER m_indentGuideColor NOTIFY colorsChanged)
     Q_PROPERTY(QObject *findController READ findController WRITE setFindController NOTIFY findControllerChanged)
     Q_PROPERTY(QObject *gitGutter READ gitGutter WRITE setGitGutter NOTIFY gitGutterChanged)
+    Q_PROPERTY(QObject *diagnostics READ diagnostics WRITE setDiagnostics NOTIFY diagnosticsChanged)
+    // While a completion list is showing, its navigation keys go to popupKey() instead of the text.
+    Q_PROPERTY(bool popupOpen MEMBER m_popupOpen NOTIFY popupOpenChanged)
     Q_PROPERTY(QObject *diffInfo READ diffInfo WRITE setDiffInfo NOTIFY diffInfoChanged)
 
 public:
@@ -87,6 +91,14 @@ public:
     void setGitGutter(QObject *o);
     QObject *diffInfo() const;
     void setDiffInfo(QObject *o);
+    QObject *diagnostics() const;
+    void setDiagnostics(QObject *o);
+    // Where a character sits in this item (0-based line and character offset).
+    Q_INVOKABLE QRectF rectAt(int line, int col);
+    Q_INVOKABLE int caretLine() const { return m_doc ? viewPrimary().pos.line : 0; }
+    Q_INVOKABLE int caretColumn() const { return m_doc ? viewPrimary().pos.col : 0; }
+    // Problems under a character: [{message, source, severity}], worst first.
+    Q_INVOKABLE QVariantList problemsAt(int line, int col) const;
     void setFindController(QObject *o);
     // Make this view's cursors the document's live cursors (done on focus).
     Q_INVOKABLE void claimCursors();
@@ -104,6 +116,15 @@ signals:
     void findControllerChanged();
     void gitGutterChanged();
     void diffInfoChanged();
+    void diagnosticsChanged();
+    void popupOpenChanged();
+    void typed(const QString &text);          // typed by the user, after it was inserted
+    void completionRequested();
+    void popupKey(int key);
+    void escapePressed();
+    void definitionRequested();               // Ctrl+click; the caret is already there
+    void hoverAt(int line, int col, const QRectF &wordRect);   // the mouse rests on a word
+    void hoverEnded();
 
 protected:
     void keyPressEvent(QKeyEvent *e) override;
@@ -113,6 +134,9 @@ protected:
     void mouseMoveEvent(QMouseEvent *e) override;
     void mouseReleaseEvent(QMouseEvent *e) override;
     void mouseDoubleClickEvent(QMouseEvent *e) override;
+    void hoverMoveEvent(QHoverEvent *e) override;
+    void hoverLeaveEvent(QHoverEvent *e) override;
+    void keyReleaseEvent(QKeyEvent *e) override;
     void wheelEvent(QWheelEvent *e) override;
     void focusInEvent(QFocusEvent *e) override;
     void focusOutEvent(QFocusEvent *e) override;
@@ -141,6 +165,8 @@ private:
     const QVector<Cursor> &viewCursors() const { return ownsCursors() ? m_doc->cursors() : m_saved; }
     const Cursor &viewPrimary() const;
     void releaseDocument();
+    void endHover();
+    void setLink(TextPos a, int length);
 
     QPointer<Document> m_doc;
     QVector<Cursor> m_saved{Cursor{}};  // this view's cursors while another view owns the doc
@@ -150,6 +176,13 @@ private:
     QPointer<QObject> m_gutter;   // GitGutter
     bool m_keepViewOnReset = false;
     QPointer<QObject> m_diff;     // DiffInfo for read-only diff documents
+    QPointer<QObject> m_diags;    // Diagnostics
+    bool m_popupOpen = false;
+    QTimer m_hoverTimer;
+    QPointF m_hoverPt;
+    QRectF m_hoverRect;           // word a hover was announced for
+    TextPos m_link;               // word underlined while Ctrl is held
+    int m_linkLength = 0;
     QFont m_font;
     qreal m_baseFontSize = 11;
     qreal m_lineHeight = 20;

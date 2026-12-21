@@ -23,9 +23,10 @@ QtObject {
     readonly property string git: "M12 2.6l9.4 9.4-9.4 9.4L2.6 12zm-1.2 5.2v4.62a2 2 0 1 0 2 .08V10.1l1.6 1.6a2 2 0 1 0 1.42-1.42L13.4 7.9 12.1 6.6a2 2 0 1 0-1.3 1.2z"
     readonly property string arrowUp: "M12 4a1 1 0 0 1 .7.3l6 6a1 1 0 0 1-1.4 1.4L13 7.42V19a1 1 0 0 1-2 0V7.4l-4.3 4.3a1 1 0 0 1-1.4-1.4l6-6A1 1 0 0 1 12 4z"
     readonly property string arrowDown: "M12 20a1 1 0 0 1-.7-.3l-6-6a1 1 0 0 1 1.4-1.4l4.3 4.28V5a1 1 0 0 1 2 0v11.6l4.3-4.3a1 1 0 0 1 1.4 1.4l-6 6a1 1 0 0 1-.7.3z"
-    readonly property string refresh: "M12 4a8 8 0 0 1 7.4 5H17a1 1 0 0 0 0 2h4a1 1 0 0 0 1-1V6a1 1 0 0 0-2 0v1.4A10 10 0 1 0 22 12a1 1 0 0 0-2 0 8 8 0 1 1-8-8z"
+    readonly property string refresh: "M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4z"
     readonly property string minus: "M5 11h14a1 1 0 0 1 0 2H5a1 1 0 0 1 0-2z"
     readonly property string undo: "M9.7 4.3a1 1 0 0 1 0 1.4L7.4 8H14a6 6 0 0 1 0 12h-4a1 1 0 0 1 0-2h4a4 4 0 0 0 0-8H7.4l2.3 2.3a1 1 0 0 1-1.4 1.4l-4-4a1 1 0 0 1 0-1.4l4-4a1 1 0 0 1 1.4 0z"
     readonly property string check: "M19.7 6.3a1 1 0 0 1 0 1.4l-10 10a1 1 0 0 1-1.4 0l-5-5a1 1 0 0 1 1.4-1.4l4.3 4.29 9.3-9.3a1 1 0 0 1 1.4 0z"
+    readonly property string rename: "M14.8 5.2l4 4L8.4 19.6a2 2 0 0 1-1 .55l-3 .65a.7.7 0 0 1-.84-.84l.65-3a2 2 0 0 1 .55-1zm1.4-1.4 1.1-1.1a2 2 0 0 1 2.83 0l1.17 1.17a2 2 0 0 1 0 2.83l-1.1 1.1z"
     readonly property string save: "M5 3h11.17c.53 0 1.04.21 1.41.59l2.83 2.83c.38.37.59.88.59 1.41V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm2 2v4h8V5zm5 8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"
 }

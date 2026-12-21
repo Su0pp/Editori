@@ -33,8 +33,9 @@ Item {
             IconButton {
                 size: 28
                 icon: Icons.chevron
-                rotation: sv.replaceShown ? 90 : 0
-                Behavior on rotation { NumberAnimation { duration: Theme.durMed; easing.type: Easing.OutBack } }
+                tooltip: sv.replaceShown ? "Hide replace" : "Show replace"
+                iconRotation: sv.replaceShown ? 90 : 0
+                Behavior on iconRotation { NumberAnimation { duration: Theme.durMed; easing.type: Easing.OutBack } }
                 onClicked: sv.replaceShown = !sv.replaceShown
             }
             PillField {
@@ -45,9 +46,9 @@ Item {
                 invalid: sv.ps.error !== "" && !sv.ps.searching && sv.ps.matchCount === 0
                 onTextChanged: debounce.restart()
                 onAccepted: { debounce.stop(); sv.run() }
-                ToggleChip { id: caseChip; label: "Aa"; onToggled: sv.run() }
-                ToggleChip { id: wordChip; label: "ab"; onToggled: sv.run() }
-                ToggleChip { id: regexChip; label: ".*"; onToggled: sv.run() }
+                ToggleChip { id: caseChip; label: "Aa"; tooltip: "Match case"; onToggled: sv.run() }
+                ToggleChip { id: wordChip; label: "ab"; tooltip: "Match whole word"; onToggled: sv.run() }
+                ToggleChip { id: regexChip; label: ".*"; tooltip: "Use regular expression"; onToggled: sv.run() }
             }
         }
         RowLayout {
@@ -64,6 +65,7 @@ Item {
             IconButton {
                 size: 30
                 icon: Icons.replaceAll
+                tooltip: "Replace all"
                 iconColor: sv.ps.matchCount > 0 && !sv.ps.searching ? Theme.blue : Theme.comment
                 onClicked: {
                     if (sv.ps.matchCount === 0 || sv.ps.searching) return
@@ -92,7 +94,7 @@ Item {
                 font.family: Theme.uiFont
                 font.pixelSize: 12
             }
-            ToggleChip { label: "…"; checked: sv.filtersShown; onToggled: sv.filtersShown = checked }
+            ToggleChip { label: "…"; tooltip: "Files to include and exclude"; checked: sv.filtersShown; onToggled: sv.filtersShown = checked }
         }
         PillField {
             id: includeField

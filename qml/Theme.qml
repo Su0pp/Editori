@@ -59,6 +59,26 @@ QtObject {
         return muted
     }
 
+    function severityColor(s) { return s === 1 ? red : s === 2 ? yellow : s === 3 ? blue : muted }
+
+    // Completion kinds: a letter and a colour.
+    function kindColor(kind) {
+        switch (kind) {
+        case "method": case "function": case "constructor": return blue
+        case "class": case "struct": case "interface": case "enum": case "type": return yellow
+        case "keyword": case "operator": return magenta
+        case "field": case "property": return teal
+        case "variable": case "value": return cyan
+        case "constant": return orange
+        case "module": case "file": case "folder": return green
+        }
+        return muted
+    }
+
+    function gitStatusName(status) {
+        return { "M": "Modified", "R": "Renamed", "A": "Added", "U": "Untracked (new file)", "D": "Deleted", "C": "Merge conflict" }[status] || ""
+    }
+
     // Springy M3 Expressive motion
     readonly property int durFast: 160
     readonly property int durMed: 280

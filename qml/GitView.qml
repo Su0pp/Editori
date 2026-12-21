@@ -108,10 +108,11 @@ Item {
                     }
                 }
                 MouseArea { id: branchMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: gv.branchPickerRequested() }
+                Tip { text: gv.git.branch + "\nClick to switch or create a branch"; shown: branchMouse.containsMouse }
             }
-            IconButton { size: 30; icon: Icons.arrowDown; onClicked: gv.git.pull() }
-            IconButton { size: 30; icon: Icons.arrowUp; iconColor: gv.git.ahead > 0 ? Theme.cyan : Theme.fgDim; onClicked: gv.git.push() }
-            IconButton { size: 30; icon: Icons.refresh; onClicked: gv.git.refresh() }
+            IconButton { size: 30; icon: Icons.arrowDown; tooltip: "Pull" + (gv.git.behind > 0 ? " (" + gv.git.behind + " behind)" : ""); onClicked: gv.git.pull() }
+            IconButton { size: 30; icon: Icons.arrowUp; tooltip: "Push" + (gv.git.ahead > 0 ? " (" + gv.git.ahead + " ahead)" : ""); iconColor: gv.git.ahead > 0 ? Theme.cyan : Theme.fgDim; onClicked: gv.git.push() }
+            IconButton { size: 30; icon: Icons.refresh; tooltip: "Refresh the list of changes"; onClicked: gv.git.refresh() }
         }
 
         // Commit message
@@ -213,6 +214,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 size: 26
                 icon: sec.stagedSection ? Icons.minus : Icons.plus
+                tooltip: sec.stagedSection ? "Unstage all" : "Stage all"
                 onClicked: sec.stagedSection ? gv.git.unstageAll() : gv.git.stageAll()
             }
         }
@@ -272,6 +274,7 @@ Item {
                         visible: !row.staged
                         size: 24
                         icon: Icons.undo
+                        tooltip: row.status === "U" ? "Delete file" : "Discard changes"
                         onClicked: {
                             const rel = row.rel   // captured now: a refresh may recreate this row while the dialog is open
                             const untracked = row.status === "U"
@@ -284,6 +287,7 @@ Item {
                     IconButton {
                         size: 24
                         icon: row.staged ? Icons.minus : Icons.plus
+                        tooltip: row.staged ? "Unstage" : "Stage"
                         onClicked: row.staged ? gv.git.unstage([row.rel]) : gv.git.stage([row.rel])
                     }
                 }
@@ -291,6 +295,8 @@ Item {
                     Layout.preferredWidth: 14
                     horizontalAlignment: Text.AlignHCenter
                     text: row.status
+                    HoverHandler { id: statusHover }
+                    Tip { text: Theme.gitStatusName(row.status); shown: statusHover.hovered }
                     color: Theme.gitColor(row.status)
                     font.family: "JetBrains Mono"
                     font.pixelSize: 12

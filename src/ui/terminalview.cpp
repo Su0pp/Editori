@@ -358,7 +358,7 @@ bool TerminalView::isAppShortcut(const QKeyEvent *e)
     }
     if (mods == (Qt::ControlModifier | Qt::ShiftModifier)) {
         switch (k) {
-        case Qt::Key_P: case Qt::Key_F: case Qt::Key_E: case Qt::Key_G: case Qt::Key_Backtab: case Qt::Key_Tab:
+        case Qt::Key_P: case Qt::Key_F: case Qt::Key_E: case Qt::Key_G: case Qt::Key_M: case Qt::Key_Backtab: case Qt::Key_Tab:
         case Qt::Key_QuoteLeft: case Qt::Key_AsciiTilde: case Qt::Key_Odiaeresis:
             return true;
         default: return false;

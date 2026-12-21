@@ -75,6 +75,44 @@ ApplicationWindow {
         terminalPanel.newTerminal()
     }
 
+    // ----- code navigation -----
+    property var backStack: []      // [{path, line, col}]
+    property var forwardStack: []
+    function here() {
+        const f = Workspace.currentFile
+        return f && !f.isUntitled && !f.isDiff && activeView ? { path: f.path, line: activeView.caretLine(), col: activeView.caretColumn() } : null
+    }
+    function jumpTo(path, line, col, length) {
+        const from = here()
+        if (from) { backStack = backStack.concat([from]).slice(-100); forwardStack = [] }
+        openAt(path, line, col, length)
+    }
+    function navigate(back) {
+        const from = here()
+        const stack = (back ? backStack : forwardStack).slice()
+        if (stack.length === 0) return
+        const to = stack.pop()
+        const other = (back ? forwardStack : backStack).concat(from ? [from] : [])
+        if (back) { backStack = stack; forwardStack = other } else { forwardStack = stack; backStack = other }
+        openAt(to.path, to.line, to.col, 0)
+    }
+    function showProblems() {
+        const list = Workspace.lang.problems()
+        if (list.length === 0) Workspace.setNotice("No problems found.")
+        else quickOpen.openPlaces("Problems", list)
+    }
+    function goToProblem(direction) {
+        const p = Workspace.lang.nextProblem(Workspace.currentFile, direction)
+        if (p.line === undefined) { Workspace.setNotice("No problems in this file."); return }
+        activeView.selectRange(p.line, p.col, 0)
+        activeView.forceActiveFocus()
+    }
+    Connections {
+        target: Workspace.lang
+        function onJumpRequested(path, line, col) { win.jumpTo(path, line, col, 0) }
+        function onLocationsReady(title, items) { quickOpen.openPlaces(title, items) }
+    }
+
     function showGit() { win.sidebarShown = true; sidebar.showGit() }
     function openCurrentChanges() {
         const f = Workspace.currentFile
@@ -96,7 +134,7 @@ ApplicationWindow {
         saveAs(untitled[0], () => saveEverythingThen(done))
     }
 
-    onActiveChanged: if (active) Workspace.git.refresh()   // pick up changes made outside Editori
+    onActiveChanged: if (active) Workspace.refreshFromDisk()   // pick up changes made outside Editori
 
     onClosing: (close) => {
         if (closeConfirmed) return
@@ -150,6 +188,17 @@ ApplicationWindow {
         { title: "Quit", keys: "Ctrl+Q", run: () => win.close() },
         { title: "File Tree: Collapse All", keys: "", run: () => Workspace.fileTree.collapseAll() },
         { title: "Change Language Mode", keys: "", run: () => quickOpen.openLanguages() },
+        { title: "Go to Definition", keys: "F12 / Ctrl+Click", run: () => Workspace.lang.goToDefinition(Workspace.currentFile) },
+        { title: "Find All References", keys: "Shift+F12", run: () => Workspace.lang.findReferences(Workspace.currentFile) },
+        { title: "Go Back", keys: "Alt+←", run: () => navigate(true) },
+        { title: "Go Forward", keys: "Alt+→", run: () => navigate(false) },
+        { title: "Rename Symbol", keys: "F2", run: () => { if (activePanel) activePanel.renameSymbol() } },
+        { title: "Format Document or Selection", keys: "Shift+Alt+F", run: () => Workspace.lang.format(Workspace.currentFile) },
+        { title: "Suggest Completions", keys: "Ctrl+Space", run: () => { if (activeView) { activeView.forceActiveFocus(); Workspace.lang.triggerCompletion(Workspace.currentFile) } } },
+        { title: "Problems: Show All", keys: "Ctrl+Shift+M", run: () => showProblems() },
+        { title: "Problems: Go to Next", keys: "F8", run: () => goToProblem(1) },
+        { title: "Problems: Go to Previous", keys: "Shift+F8", run: () => goToProblem(-1) },
+        { title: "Language Server: Restart", keys: "", run: () => Workspace.lang.restart(Workspace.currentFile) },
         { title: "Editor: Toggle Line Comment", keys: "Ctrl+/", run: () => editorAction("toggleComment") },
         { title: "Editor: Duplicate Line", keys: "Shift+Alt+↓", run: () => editorAction("duplicateLineDown") },
         { title: "Editor: Move Line Up", keys: "Alt+↑", run: () => editorAction("moveLineUp") },
@@ -172,6 +221,15 @@ ApplicationWindow {
     Shortcut { sequence: "F1"; onActivated: quickOpen.openWith(">") }
     Shortcut { sequence: "Ctrl+G"; onActivated: quickOpen.openWith(":") }
     Shortcut { sequence: "Ctrl+O"; onActivated: folderDialog.open() }
+    Shortcut { sequence: "F12"; onActivated: Workspace.lang.goToDefinition(Workspace.currentFile) }
+    Shortcut { sequence: "Shift+F12"; onActivated: Workspace.lang.findReferences(Workspace.currentFile) }
+    Shortcut { sequence: "Alt+Left"; onActivated: navigate(true) }
+    Shortcut { sequence: "Alt+Right"; onActivated: navigate(false) }
+    Shortcut { sequence: "F2"; onActivated: if (activePanel) activePanel.renameSymbol() }
+    Shortcut { sequence: "Shift+Alt+F"; onActivated: Workspace.lang.format(Workspace.currentFile) }
+    Shortcut { sequence: "Ctrl+Shift+M"; onActivated: showProblems() }
+    Shortcut { sequence: "F8"; onActivated: goToProblem(1) }
+    Shortcut { sequence: "Shift+F8"; onActivated: goToProblem(-1) }
     Shortcut { sequence: "Ctrl+Shift+G"; onActivated: showGit() }
     Shortcut { sequences: ["Ctrl+`", "Ctrl+Ö"]; onActivated: toggleTerminal() }
     Shortcut { sequences: ["Ctrl+Shift+`", "Ctrl+~", "Ctrl+Shift+Ö"]; onActivated: newTerminal() }
@@ -239,6 +297,7 @@ ApplicationWindow {
         onFileChosen: (path) => Workspace.openFile(path, false)
         onLineChosen: (line, col) => { if (win.activeView) win.activeView.goToPosition(line - 1, col - 1); Qt.callLater(win.focusActive) }
         onBranchChosen: (name, create) => { if (create) Workspace.git.createBranch(name); else Workspace.git.checkout(name) }
+        onPlaceChosen: (p) => win.jumpTo(p.path, p.line, p.col, p.severity > 0 ? 0 : p.length)
         onLanguageChosen: (name) => { if (Workspace.currentFile) Workspace.currentFile.setLanguage(name); Qt.callLater(win.focusActive) }
         onClosed: Qt.callLater(win.focusActive)
     }
@@ -371,6 +430,7 @@ ApplicationWindow {
             onGoToLineRequested: quickOpen.openWith(":")
             onLanguageRequested: quickOpen.openLanguages()
             onBranchRequested: quickOpen.openBranches()
+            onProblemsRequested: win.showProblems()
         }
     }
 

@@ -97,7 +97,13 @@ Item {
                         hoverEnabled: true
                         onClicked: root.closeRequested(tab.index)
                     }
+                    Tip { text: "Close (Ctrl+W)"; shown: closeMouse.containsMouse }
                 }
+            }
+            Tip {
+                delay: 800
+                text: tab.file.isUntitled || tab.file.isDiff ? "" : Workspace.relativePath(tab.file.path)
+                shown: tabMouse.containsMouse && !tabMouse.pressed
             }
             MouseArea {
                 id: tabMouse

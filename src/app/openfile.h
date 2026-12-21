@@ -7,6 +7,7 @@ class GitGutter;
 class DiffInfo;
 #include "diffinfo.h"
 class Highlighter;
+class Diagnostics;
 
 // One file (or untitled buffer) open in the editor, shared by every tab showing it.
 class OpenFile : public QObject {
@@ -21,6 +22,7 @@ class OpenFile : public QObject {
     Q_PROPERTY(QString languageName READ languageName NOTIFY languageChanged)
     Q_PROPERTY(QString eolName READ eolName NOTIFY identityChanged)
     Q_PROPERTY(QObject *gitGutter READ gitGutterObject CONSTANT)
+    Q_PROPERTY(QObject *diagnostics READ diagnosticsObject CONSTANT)
     Q_PROPERTY(bool isDiff READ isDiff NOTIFY identityChanged)
     Q_PROPERTY(QObject *diffInfo READ diffInfoObject CONSTANT)
 
@@ -40,6 +42,8 @@ public:
     Highlighter *hl() const { return m_hl; }
     GitGutter *gutter() const { return m_gutter; }
     QObject *gitGutterObject() const;
+    Diagnostics *diagnostics() const { return m_diagnostics; }
+    QObject *diagnosticsObject() const;
     // Diff tabs: read-only documents showing an inline diff of diffSource().
     bool isDiff() const { return m_isDiff; }
     QString diffSource() const { return m_diffSource; }
@@ -75,6 +79,7 @@ private:
     Document *m_doc;
     Highlighter *m_hl;
     GitGutter *m_gutter;
+    Diagnostics *m_diagnostics;
     DiffInfo *m_diffInfo = nullptr;
     bool m_isDiff = false;
     QString m_diffSource;

@@ -52,8 +52,9 @@ Rectangle {
             IconButton {
                 size: 30
                 icon: Icons.chevron
-                rotation: bar.replaceMode ? 90 : 0
-                Behavior on rotation { NumberAnimation { duration: Theme.durMed; easing.type: Easing.OutBack } }
+                tooltip: bar.replaceMode ? "Hide replace" : "Show replace (Ctrl+H)"
+                iconRotation: bar.replaceMode ? 90 : 0
+                Behavior on iconRotation { NumberAnimation { duration: Theme.durMed; easing.type: Easing.OutBack } }
                 onClicked: { bar.replaceMode = !bar.replaceMode; if (bar.replaceMode) replaceField.focusAndSelect() }
             }
             PillField {
@@ -73,9 +74,9 @@ Rectangle {
                     else bar.finder.next()
                 }
                 onEscapePressed: { bar.hide(); bar.focusEditor() }
-                ToggleChip { label: "Aa"; checked: bar.finder ? bar.finder.caseSensitive : false; onToggled: bar.finder.caseSensitive = checked }
-                ToggleChip { label: "ab"; checked: bar.finder ? bar.finder.wholeWord : false; onToggled: bar.finder.wholeWord = checked }
-                ToggleChip { label: ".*"; checked: bar.finder ? bar.finder.regex : false; onToggled: bar.finder.regex = checked }
+                ToggleChip { label: "Aa"; tooltip: "Match case"; checked: bar.finder ? bar.finder.caseSensitive : false; onToggled: bar.finder.caseSensitive = checked }
+                ToggleChip { label: "ab"; tooltip: "Match whole word"; checked: bar.finder ? bar.finder.wholeWord : false; onToggled: bar.finder.wholeWord = checked }
+                ToggleChip { label: ".*"; tooltip: "Use regular expression"; checked: bar.finder ? bar.finder.regex : false; onToggled: bar.finder.regex = checked }
             }
             Text {
                 Layout.preferredWidth: 78
@@ -90,9 +91,9 @@ Rectangle {
                 font.pixelSize: 12
                 elide: Text.ElideRight
             }
-            IconButton { size: 30; icon: Icons.chevron; rotation: -90; onClicked: bar.finder.previous() }
-            IconButton { size: 30; icon: Icons.chevron; rotation: 90; onClicked: bar.finder.next() }
-            IconButton { size: 30; icon: Icons.close; onClicked: { bar.hide(); bar.focusEditor() } }
+            IconButton { size: 30; icon: Icons.chevron; iconRotation: -90; tooltip: "Previous match (Shift+F3)"; onClicked: bar.finder.previous() }
+            IconButton { size: 30; icon: Icons.chevron; iconRotation: 90; tooltip: "Next match (F3)"; onClicked: bar.finder.next() }
+            IconButton { size: 30; icon: Icons.close; tooltip: "Close (Esc)"; onClicked: { bar.hide(); bar.focusEditor() } }
         }
 
         RowLayout {
@@ -111,8 +112,8 @@ Rectangle {
                 }
                 onEscapePressed: { bar.hide(); bar.focusEditor() }
             }
-            IconButton { size: 30; icon: Icons.replace; onClicked: bar.finder.replaceCurrent(replaceField.text) }
-            IconButton { size: 30; icon: Icons.replaceAll; onClicked: bar.finder.replaceAll(replaceField.text) }
+            IconButton { size: 30; icon: Icons.replace; tooltip: "Replace (Enter)"; onClicked: bar.finder.replaceCurrent(replaceField.text) }
+            IconButton { size: 30; icon: Icons.replaceAll; tooltip: "Replace all (Ctrl+Alt+Enter)"; onClicked: bar.finder.replaceAll(replaceField.text) }
             Item { Layout.preferredWidth: 72 }
         }
     }

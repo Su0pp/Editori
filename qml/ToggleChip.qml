@@ -32,4 +32,5 @@ Rectangle {
         cursorShape: Qt.PointingHandCursor
         onClicked: { root.checked = !root.checked; root.toggled() }
     }
+    Tip { text: root.tooltip; shown: mouse.containsMouse && !mouse.pressed }
 }

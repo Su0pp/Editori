@@ -4,6 +4,7 @@
 #include "gitgutter.h"
 #include "linediff.h"
 #include "diffinfo.h"
+#include "diagnostics.h"
 #include <QClipboard>
 #include <QCursor>
 #include <QFontDatabase>
@@ -35,7 +36,7 @@ CodeView::CodeView(QQuickItem *parent) : QQuickPaintedItem(parent)
     setFlag(ItemAcceptsInputMethod, true);
     setFlag(ItemIsFocusScope, false);
     setAcceptedMouseButtons(Qt::LeftButton | Qt::MiddleButton);
-    setAcceptHoverEvents(false);
+    setAcceptHoverEvents(true);
     setActiveFocusOnTab(true);
     setAntialiasing(true);
     setCursor(Qt::IBeamCursor);
@@ -54,6 +55,21 @@ CodeView::CodeView(QQuickItem *parent) : QQuickPaintedItem(parent)
     connect(&m_smooth, &QTimer::timeout, this, &CodeView::onSmoothTick);
     m_autoScroll.setInterval(30);
     connect(&m_autoScroll, &QTimer::timeout, this, &CodeView::onAutoScroll);
+    m_hoverTimer.setSingleShot(true);
+    m_hoverTimer.setInterval(400);
+    connect(&m_hoverTimer, &QTimer::timeout, this, [this] {
+        if (!m_doc || m_drag != DragNone || m_popupOpen || m_hoverPt.x() < textLeft()) return;
+        const TextPos p = posAt(m_hoverPt);
+        // posAt() snaps to the nearest character: only words really under the mouse count.
+        if (!rectAt(p.line, p.col).adjusted(-m_charWidth, 0, m_charWidth, 0).contains(m_hoverPt)) return;
+        const auto w = m_doc->wordRange(p.line, p.col);
+        const QRectF r = rectAt(p.line, w.first).united(rectAt(p.line, qMax(w.first, w.second - 1)));
+        if (!r.contains(m_hoverPt)) return;
+        m_hoverRect = r;
+        emit hoverAt(p.line, qBound(w.first, p.col, qMax(w.first, w.second - 1)), r);
+    });
+    connect(this, &CodeView::contentYChanged, this, &CodeView::endHover);
+    connect(this, &CodeView::contentXChanged, this, &CodeView::endHover);
 }
 
 CodeView::~CodeView() { releaseDocument(); }
@@ -183,6 +199,36 @@ void CodeView::setGitGutter(QObject *o)
     if (auto *g = qobject_cast<GitGutter *>(o)) connect(g, &GitGutter::marksChanged, this, [this] { update(); });
     emit gitGutterChanged();
     update();
+}
+
+QObject *CodeView::diagnostics() const { return m_diags; }
+
+void CodeView::setDiagnostics(QObject *o)
+{
+    if (o == m_diags) return;
+    if (m_diags) disconnect(m_diags, nullptr, this, nullptr);
+    m_diags = o;
+    if (auto *d = qobject_cast<Diagnostics *>(o)) connect(d, &Diagnostics::changed, this, [this] { update(); });
+    emit diagnosticsChanged();
+    update();
+}
+
+QVariantList CodeView::problemsAt(int line, int col) const
+{
+    QVariantList out;
+    if (auto *d = qobject_cast<Diagnostics *>(m_diags.data()))
+        for (const Diagnostic &x : d->at({line, col}))
+            out << QVariantMap{{QStringLiteral("message"), x.message}, {QStringLiteral("severity"), x.severity},
+                               {QStringLiteral("source"), x.code.isEmpty() ? x.source : x.source + QStringLiteral(" ") + x.code}};
+    return out;
+}
+
+QRectF CodeView::rectAt(int line, int col)
+{
+    if (!m_doc) return {};
+    const TextPos p = m_doc->buffer().clamp({line, col});
+    const qreal x = xForPos(p), next = p.col < m_doc->line(p.line).size() ? xForPos({p.line, p.col + 1}) : x + m_charWidth;
+    return QRectF(textLeft() - m_contentX + x, p.line * m_lineHeight - m_contentY, qMax<qreal>(1, next - x), m_lineHeight);
 }
 
 QObject *CodeView::diffInfo() const { return m_diff; }
@@ -487,6 +533,45 @@ void CodeView::paint(QPainter *p)
         l->draw(p, QPointF(tx, y));
     }
 
+    // Problems: a wavy underline in the severity's colour (dots for hints).
+    if (auto *dg = qobject_cast<Diagnostics *>(m_diags.data())) {
+        for (const Diagnostic &d : dg->items()) {
+            if (d.a.line > last) break;
+            if (d.b.line < first) continue;
+            const QColor c = d.severity == Diagnostic::Error ? QColor("#f7768e") : d.severity == Diagnostic::Warning ? QColor("#e0af68")
+                           : d.severity == Diagnostic::Info ? QColor("#7aa2f7") : QColor("#737aa2");
+            for (int line = qMax(d.a.line, first); line <= qMin(d.b.line, last); ++line) {
+                const QString &s = m_doc->line(line);
+                int from = 0;
+                while (from < s.size() && s.at(from).isSpace()) ++from;
+                if (line == d.a.line) from = qMin(d.a.col, int(s.size()));
+                const int to = line == d.b.line ? qMin(d.b.col, int(s.size())) : int(s.size());
+                if (line != d.a.line && to <= from) continue;
+                const qreal x0 = tx + xForPos({line, from});
+                const qreal x1 = qMax(tx + xForPos({line, to}), x0 + m_charWidth);
+                const qreal y = (line + 1) * m_lineHeight - m_contentY - m_ascentPad * 0.75;
+                if (d.severity == Diagnostic::Hint) {
+                    p->setPen(QPen(c, 2, Qt::DotLine));
+                    p->drawLine(QPointF(x0, y), QPointF(qMin(x1, x0 + m_charWidth * 2), y));
+                    continue;
+                }
+                QPainterPath wave(QPointF(x0, y));
+                const qreal end = qMin(x1, width() + 8);
+                int i = 0;
+                for (qreal x = x0; x < end; x += 4, ++i) wave.quadTo(QPointF(x + 2, y + (i % 2 ? 2.6 : -2.6)), QPointF(x + 4, y));
+                p->setPen(QPen(c, 1.3));
+                p->drawPath(wave);
+            }
+        }
+    }
+
+    // The word Ctrl+click would follow.
+    if (m_linkLength > 0 && m_link.line >= first && m_link.line <= last && m_link.line < m_doc->lineCount()) {
+        const qreal y = (m_link.line + 1) * m_lineHeight - m_contentY - m_ascentPad * 0.75;
+        p->setPen(QPen(QColor("#7aa2f7"), 1.4));
+        p->drawLine(QPointF(tx + xForPos(m_link), y), QPointF(tx + xForPos({m_link.line, m_link.col + m_linkLength}), y));
+    }
+
     // Carets.
     if (focused && m_caretVisible) {
         for (const Cursor &c : cursors) {
@@ -526,10 +611,12 @@ void CodeView::paint(QPainter *p)
     QFont nf = m_font;
     nf.setPointSizeF(m_font.pointSizeF() * 0.92);
     p->setFont(nf);
-    const QFontMetricsF nfm(nf);
+    auto *dgLines = qobject_cast<Diagnostics *>(m_diags.data());
     for (int line = first; line <= last; ++line) {
         const bool cur = caretLines.contains(line);
-        p->setPen(cur ? m_currentLineNumberColor : m_lineNumberColor);
+        const int sev = dgLines ? dgLines->severityOnLine(line) : 0;
+        p->setPen(sev == Diagnostic::Error ? QColor("#f7768e") : sev == Diagnostic::Warning ? QColor("#e0af68")
+                  : cur ? m_currentLineNumberColor : m_lineNumberColor);
         const qreal y = line * m_lineHeight - m_contentY;
         const QRectF r(0, y, m_gutterWidth - m_charWidth * 1.6, m_lineHeight);
         int number = line + 1;
@@ -727,6 +814,20 @@ void CodeView::keyPressEvent(QKeyEvent *e)
     const int key = e->key();
     Document &d = *m_doc;
     restartBlink();
+    endHover();
+    if (key == Qt::Key_Control || !ctrl) setLink({}, 0);
+
+    if (m_popupOpen && !ctrl && !alt && !shift) {
+        switch (key) {
+        case Qt::Key_Up: case Qt::Key_Down: case Qt::Key_PageUp: case Qt::Key_PageDown:
+        case Qt::Key_Return: case Qt::Key_Enter: case Qt::Key_Tab: case Qt::Key_Escape:
+            emit popupKey(key);
+            return;
+        default: break;
+        }
+    }
+    if (ctrl && !alt && !shift && key == Qt::Key_Space) { emit completionRequested(); return; }
+    if (key == Qt::Key_Escape) emit escapePressed();
 
     auto move = [&](Document::Move m) { d.moveCursors(m, shift); };
 
@@ -806,14 +907,14 @@ void CodeView::keyPressEvent(QKeyEvent *e)
         bool printable = true;
         for (QChar ch : text)
             if (!ch.isPrint() && ch != QLatin1Char('\t')) printable = false;
-        if (printable) { d.type(text); return; }
+        if (printable) { d.type(text); emit typed(text); return; }
     }
     e->ignore();
 }
 
 void CodeView::inputMethodEvent(QInputMethodEvent *e)
 {
-    if (m_doc && !e->commitString().isEmpty()) m_doc->type(e->commitString());
+    if (m_doc && !e->commitString().isEmpty()) { m_doc->type(e->commitString()); emit typed(e->commitString()); }
     e->accept();
 }
 
@@ -853,6 +954,15 @@ void CodeView::mousePressEvent(QMouseEvent *e)
     m_clickPos = pt;
 
     const TextPos p = posAt(pt);
+    endHover();
+    if ((e->modifiers() & Qt::ControlModifier) && !(e->modifiers() & (Qt::AltModifier | Qt::ShiftModifier)) && pt.x() >= textLeft()) {
+        m_doc->setCursor(p);
+        setLink({}, 0);
+        m_clickCount = 0;
+        emit definitionRequested();
+        e->accept();
+        return;
+    }
     const bool alt = e->modifiers() & Qt::AltModifier;
     const bool shift = e->modifiers() & Qt::ShiftModifier;
     m_dragBase.clear();
@@ -893,7 +1003,62 @@ void CodeView::mousePressEvent(QMouseEvent *e)
 
 void CodeView::mouseDoubleClickEvent(QMouseEvent *e)
 {
+    if (e->modifiers() & Qt::ControlModifier && !(e->modifiers() & Qt::AltModifier)) { e->accept(); return; }   // the first click already jumped
     mousePressEvent(e);  // click counting is handled in mousePressEvent
+}
+
+// ---------- hover ----------
+
+void CodeView::endHover()
+{
+    m_hoverTimer.stop();
+    if (m_hoverRect.isNull()) return;
+    m_hoverRect = QRectF();
+    emit hoverEnded();
+}
+
+void CodeView::setLink(TextPos a, int length)
+{
+    if (a == m_link && length == m_linkLength) return;
+    m_link = a;
+    m_linkLength = length;
+    setCursor(length > 0 ? Qt::PointingHandCursor : Qt::IBeamCursor);
+    update();
+}
+
+void CodeView::hoverMoveEvent(QHoverEvent *e)
+{
+    QQuickPaintedItem::hoverMoveEvent(e);
+    const QPointF pt = e->position();
+    if (pt == m_hoverPt) return;
+    m_hoverPt = pt;
+    if (!m_hoverRect.isNull() && !m_hoverRect.contains(pt)) endHover();
+    if (m_hoverRect.isNull()) m_hoverTimer.start();
+    if ((e->modifiers() & Qt::ControlModifier) && m_doc && m_diags && !m_diff && pt.x() >= textLeft()) {
+        const TextPos p = posAt(pt);
+        const auto w = m_doc->wordRange(p.line, p.col);
+        const QString &s = m_doc->line(p.line);
+        if (w.second > w.first && Document::isWordChar(s.at(w.first))
+            && rectAt(p.line, w.first).united(rectAt(p.line, w.second - 1)).contains(pt)) {
+            setLink({p.line, w.first}, w.second - w.first);
+            return;
+        }
+    }
+    setLink({}, 0);
+}
+
+void CodeView::hoverLeaveEvent(QHoverEvent *e)
+{
+    QQuickPaintedItem::hoverLeaveEvent(e);
+    m_hoverPt = QPointF(-1, -1);
+    endHover();
+    setLink({}, 0);
+}
+
+void CodeView::keyReleaseEvent(QKeyEvent *e)
+{
+    if (e->key() == Qt::Key_Control) setLink({}, 0);
+    QQuickPaintedItem::keyReleaseEvent(e);
 }
 
 void CodeView::extendDrag(QPointF pt)

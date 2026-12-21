@@ -1,18 +1,20 @@
 <div align="center">
 
+<img src="data/editori.svg" width="128" alt="Editori icon">
+
 # Editori
 
-**A fast, native code editor for Linux, in Tokyo Night with Material 3 Expressive shapes.**
+**A native code editor for Linux, in Tokyo Night with Material 3 Expressive shapes.**
 
 Familiar VS Code-style workflow: tabs, split editors, multiple cursors, a fuzzy file finder and a command palette.
-It's built in C++ and Qt Quick, so it starts instantly and stays light.
+Built in C++ and Qt Quick.
 
 [Features](#features) · [Install](#building-from-source) · [Shortcuts](#keyboard-shortcuts) · [Roadmap](#roadmap) · [License](#license)
 
 </div>
 
-> **Status:** early development. Editori is usable for everyday editing, but language-server support, git
-> integration and an integrated terminal are still on the way (see the [roadmap](#roadmap)).
+> **Status:** early development. Editori is usable for everyday editing, with the last stage
+> (settings, wallpaper colours and session restore) still on the way (see the [roadmap](#roadmap)).
 
 <!-- Screenshots will be added here once the remaining stages are done. -->
 
@@ -54,7 +56,7 @@ It's built in C++ and Qt Quick, so it starts instantly and stays light.
 - Bottom panel with tabs that runs your shell in the project folder (Ctrl+` or Ctrl+Ö).
 - Powered by [libvterm](https://www.leonerd.org.uk/code/libvterm/): 256-colour and truecolor, wide characters and emoji,
   full-screen apps like vim, htop and less, mouse reporting, bracketed paste.
-- 10,000 lines of scrollback, mouse selection, copy and paste, fast scrolling. It stays responsive under heavy output.
+- 10,000 lines of scrollback, mouse selection, copy and paste.
 - Shell keys such as Ctrl+R, Ctrl+W and Ctrl+F go to the shell. Only a few editor shortcuts (Ctrl+P, Ctrl+`, ...)
   stay with Editori.
 
@@ -68,9 +70,18 @@ It's built in C++ and Qt Quick, so it starts instantly and stays light.
 - Switch or create branches from the branch picker, and pull or push with one click. Editori uses your installed
   `git`, so your config, hooks and credential helpers apply.
 
+**Language servers**
+- Completion as you type (or Ctrl+Space), with automatic imports where the server supports them, and parameter hints.
+- Errors and warnings underlined as you work, with counts in the status bar and a filterable list of every problem
+  (Ctrl+Shift+M).
+- Hover for types and documentation, go to definition (F12 or Ctrl+click), find all references, and go back (Alt+Left).
+- Rename a symbol across the project (F2) and format a file or selection (Shift+Alt+F).
+- Uses the standard [Language Server Protocol](https://microsoft.github.io/language-server-protocol/). Install the
+  server for your language and Editori finds it ([list](#language-servers)).
+
 **Look and feel**
 - Tokyo Night colours throughout, with Material 3 Expressive rounded panels, pill tabs and chips, and springy motion.
-- Fast scrolling with smooth wheel animation.
+- Smooth wheel scrolling.
 
 ## Dependencies
 
@@ -109,6 +120,26 @@ sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-declarative-
     qml6-module-qtquick-dialogs qml6-module-qtquick-window qml6-module-qtqml-workerscript \
     qml6-module-qtquick-templates
 ```
+
+### Language servers
+
+These are optional. For each language, Editori starts the first one it finds in your `PATH` (or in `~/.local/bin`,
+`~/.cargo/bin`, `~/go/bin` or `~/.npm-global/bin`) and shows it in the status bar.
+
+| Language | Servers |
+|---|---|
+| C, C++ | `clangd` (for CMake projects, configure with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`) |
+| Rust | `rust-analyzer` |
+| Python | `basedpyright`, `pyright` or `pylsp` |
+| JavaScript, TypeScript | `typescript-language-server` or `vtsls` |
+| QML | `qmlls6` or `qmlls` |
+| Go, Lua, Zig, Java, Kotlin | `gopls`, `lua-language-server`, `zls`, `jdtls`, `kotlin-language-server` |
+| Bash, CMake, Nix | `bash-language-server`, `cmake-language-server`, `nixd` or `nil` |
+| HTML, CSS, JSON | `vscode-langservers-extracted` (or Arch's `vscode-*-languageserver` packages) |
+| YAML, TOML, Markdown | `yaml-language-server`, `taplo`, `marksman` |
+| Ruby, PHP, C#, Dart, Haskell, Swift, Svelte | `ruby-lsp` or `solargraph`, `intelephense`, `csharp-ls`, `dart`, `haskell-language-server`, `sourcekit-lsp`, `svelteserver` |
+
+Language servers can run a project's build scripts (rust-analyzer does), so only open folders you trust.
 
 ## Building from source
 
@@ -197,6 +228,19 @@ Use `-DCMAKE_INSTALL_PREFIX=/usr` at configure time to install under `/usr` inst
 
 Copy or cut with nothing selected takes the whole line, and pasting it inserts above the current line.
 
+### Code navigation
+
+| Action | Shortcut |
+|---|---|
+| Suggest completions | Ctrl+Space |
+| Go to definition | F12 or Ctrl+click |
+| Find all references | Shift+F12 |
+| Go back / forward | Alt+Left / Alt+Right |
+| Rename symbol | F2 |
+| Format file or selection | Shift+Alt+F |
+| Next / previous problem | F8 / Shift+F8 |
+| Show all problems | Ctrl+Shift+M |
+
 ### Source control
 
 | Action | Shortcut |
@@ -222,7 +266,7 @@ Copy or cut with nothing selected takes the whole line, and pasting it inserts a
 - [x] **Search:** find and replace in a file, project-wide search and replace with regex
 - [x] **Integrated terminal:** bottom panel with tabs
 - [x] **Git:** change markers in the gutter, source control panel, diff view
-- [ ] **Language servers (LSP):** completion, diagnostics, go to definition, hover, rename, format
+- [x] **Language servers (LSP):** completion, diagnostics, go to definition, hover, rename, format
 - [ ] **Polish:** settings page, wallpaper-based accent colours, minimap, bracket matching, session restore
 
 Not planned: VS Code extension compatibility and a debugger.
@@ -243,12 +287,14 @@ matcher, find/replace, project search, the terminal and file I/O. `tests/manual/
 
 ```
 src/core/   text buffer, document (cursors, editing, undo), highlighter, colour scheme, find/replace
-src/app/    workspace, open files, editor groups, file tree, file index, fuzzy matcher, project search
+src/app/    workspace, open files, editor groups, file tree, file index, fuzzy matcher, project search, git,
+            language service
+src/lsp/    language server process, protocol parsing, table of known servers
 src/term/   pty process, libvterm terminal session, terminal tabs
 src/ui/     the CodeView editor and TerminalView surfaces, and the SVG icon item
 qml/        the user interface (Qt Quick)
 tests/      Qt Test unit tests
-data/       desktop entry
+data/       desktop entry, icon
 ```
 
 ## Contributing

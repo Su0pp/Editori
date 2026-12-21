@@ -32,6 +32,6 @@ Rectangle {
             font.family: Theme.uiFont
             font.pixelSize: 13
         }
-        IconButton { icon: Icons.close; size: 32; onClicked: Workspace.clearNotice() }
+        IconButton { icon: Icons.close; tooltip: "Dismiss"; size: 32; onClicked: Workspace.clearNotice() }
     }
 }

@@ -26,6 +26,10 @@ Rectangle {
     Behavior on border.color { ColorAnimation { duration: Theme.durMed } }
 
     function openFind(withReplace) { findBar.show(withReplace) }
+    function renameSymbol() {
+        const it = group ? editors.itemAt(group.currentIndex) : null
+        if (it) it.beginRename()
+    }
     function findNext() { if (findCtl.pattern !== "") findCtl.next(); else findBar.show(false) }
     function findPrevious() { if (findCtl.pattern !== "") findCtl.previous(); else findBar.show(false) }
 
@@ -66,6 +70,7 @@ Rectangle {
                 Layout.rightMargin: 10
                 visible: Workspace.groupCount < 3
                 icon: Icons.split
+                tooltip: "Split editor (Ctrl+\\)"
                 size: 34
                 onClicked: { Workspace.focusGroup(panel.groupIndex); panel.splitRequested() }
             }
@@ -106,6 +111,7 @@ Rectangle {
                     required property int index
                     required property var file
                     property alias view: code
+                    function beginRename() { renameBox.begin() }
                     anchors.fill: parent
                     visible: index === panel.group.currentIndex
                     CodeView {
@@ -123,9 +129,24 @@ Rectangle {
                         indentGuideColor: "#24283b"
                         findController: findCtl
                         gitGutter: ed.file.gitGutter
+                        diagnostics: ed.file.isDiff ? null : ed.file.diagnostics
+                        popupOpen: completionPopup.shown
+                        onTyped: (text) => Workspace.lang.typed(ed.file, text)
+                        onCompletionRequested: Workspace.lang.triggerCompletion(ed.file)
+                        onPopupKey: (key) => completionPopup.key(key)
+                        onEscapePressed: Workspace.lang.closeSignature()
+                        onDefinitionRequested: Workspace.lang.goToDefinition(ed.file)
+                        onHoverAt: (line, col, r) => { if (!ed.file.isDiff) hoverCard.begin(line, col, r) }
                         diffInfo: ed.file.isDiff ? ed.file.diffInfo : null
-                        onActiveFocusChanged: if (activeFocus) Workspace.activeGroupIndex = panel.groupIndex
+                        onActiveFocusChanged: {
+                            if (activeFocus) Workspace.activeGroupIndex = panel.groupIndex
+                            else { Workspace.lang.dismissCompletion(); hoverCard.close() }
+                        }
                     }
+                    HoverCard { id: hoverCard; view: code; file: ed.file }
+                    SignaturePopup { view: code; file: ed.file }
+                    CompletionPopup { id: completionPopup; view: code; file: ed.file }
+                    RenameBox { id: renameBox; view: code; file: ed.file }
                     ScrollPill { view: code; anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.right: parent.right; anchors.bottomMargin: 14; width: 14 }
                     ScrollPill { view: code; horizontal: true; anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.leftMargin: code.width - code.textAreaWidth; anchors.rightMargin: 16; height: 14 }
                 }

@@ -17,6 +17,9 @@ Popup {
     signal languageChosen(string name)
     signal branchChosen(string name, bool create)
     property bool branchPicker: false
+    signal placeChosen(var place)
+    property var places: null          // [{path, line, col, length, text, severity}] while listing places
+    property string placesTitle
     property var branchList: []        // [{name, remote}]
 
     parent: Overlay.overlay
@@ -29,7 +32,18 @@ Popup {
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
+    function openPlaces(title, list) {
+        languagePicker = false
+        branchPicker = false
+        places = list
+        placesTitle = title
+        field.text = ""
+        open()
+        field.input.forceActiveFocus()
+        refresh()
+    }
     function openWith(prefix) {
+        places = null
         languagePicker = false
         branchPicker = false
         resultsFor = "\u0000"
@@ -39,6 +53,7 @@ Popup {
         refresh()
     }
     function openBranches() {
+        places = null
         languagePicker = false
         branchPicker = true
         branchList = []
@@ -49,6 +64,7 @@ Popup {
         refresh()
     }
     function openLanguages() {
+        places = null
         branchPicker = false
         languagePicker = true
         field.text = ""
@@ -59,6 +75,17 @@ Popup {
 
     function refresh() {
         const t = field.text
+        if (places) {
+            mode = "places"
+            const words = t.toLowerCase().split(/\s+/).filter(w => w !== "")
+            const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+            items = places.map(p => ({ place: p, where: Workspace.relativePath(p.path) + ":" + (p.line + 1), severity: p.severity }))
+                          .filter(i => words.every(w => (i.place.text + " " + i.where).toLowerCase().indexOf(w) >= 0))
+                          .map(i => ({ place: i.place, severity: i.severity, suffix: i.place.path.split(".").pop(), name: i.place.path.split("/").pop(),
+                                       nameHtml: i.place.text === "" ? "&nbsp;" : esc(i.place.text), dirHtml: esc(i.where) }))
+            list.currentIndex = 0
+            return
+        }
         if (branchPicker) {
             mode = "branch"
             const names = branchList.map(b => b.name)
@@ -103,6 +130,7 @@ Popup {
         else if (mode === "commands") { close(); Qt.callLater(it.run) }
         else if (mode === "line") { if (it.line !== undefined) { close(); lineChosen(it.line, it.col) } }
         else if (mode === "language") { close(); languageChosen(it.name) }
+        else if (mode === "places") { close(); placeChosen(it.place) }
         else if (mode === "branch") { close(); branchChosen(it.name, it.create) }
     }
 
@@ -145,8 +173,8 @@ Popup {
             height: 48
             fontSize: 15
             icon: root.mode === "commands" ? Icons.bolt : root.mode === "line" ? Icons.hash
-                : root.mode === "language" ? Icons.code : Icons.search
-            placeholder: root.languagePicker ? "Select a language mode"
+                : root.mode === "places" ? Icons.search : root.mode === "language" ? Icons.code : Icons.search
+            placeholder: root.places ? root.placesTitle : root.languagePicker ? "Select a language mode"
                        : root.branchPicker ? "Switch branch, or type a name to create one"
                        : "Search files by name   ·   > commands   ·   : line"
             onTextChanged: root.refresh()
@@ -170,30 +198,33 @@ Popup {
                 id: row
                 required property int index
                 required property var modelData
+                readonly property bool tall: root.mode === "files" || root.mode === "places"
                 width: list.width
-                height: root.mode === "files" ? 46 : 38
+                height: row.tall ? 46 : 38
                 Row {
                     anchors.verticalCenter: parent.verticalCenter
                     x: 14
                     spacing: 10
                     SvgIcon {
-                        visible: root.mode === "files"
+                        visible: row.tall
                         anchors.verticalCenter: parent.verticalCenter
                         width: 16; height: 16
-                        path: Icons.file
-                        color: Theme.fileColor(row.modelData.suffix || "", row.modelData.name || "")
+                        path: (row.modelData.severity || 0) > 0 ? Icons.warning : Icons.file
+                        color: (row.modelData.severity || 0) > 0 ? Theme.severityColor(row.modelData.severity) : Theme.fileColor(row.modelData.suffix || "", row.modelData.name || "")
                     }
                     Column {
                         anchors.verticalCenter: parent.verticalCenter
                         Text {
-                            textFormat: Text.RichText
-                            text: (root.mode === "files" ? row.modelData.nameHtml : row.modelData.html) || ""
+                            textFormat: row.tall ? Text.StyledText : Text.RichText
+                            width: row.tall ? Math.min(implicitWidth, row.width - 56) : implicitWidth
+                            elide: row.tall ? Text.ElideRight : Text.ElideNone
+                            text: (row.tall ? row.modelData.nameHtml : row.modelData.html) || ""
                             color: row.index === list.currentIndex ? Theme.fg : Theme.fgDim
                             font.family: Theme.uiFont
                             font.pixelSize: 14
                         }
                         Text {
-                            visible: root.mode === "files" && row.modelData.dirHtml !== ""
+                            visible: row.tall && row.modelData.dirHtml !== ""
                             textFormat: Text.RichText
                             text: row.modelData.dirHtml || ""
                             color: Theme.comment

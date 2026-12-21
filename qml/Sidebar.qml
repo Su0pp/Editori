@@ -36,7 +36,8 @@ Rectangle {
             anchors.fill: parent
             anchors.margins: 4
             Repeater {
-                model: [["files", "Files", Icons.folder], ["search", "Search", Icons.search], ["git", "Git", Icons.git]]
+                model: [["files", "Files", Icons.folder, "Files (Ctrl+Shift+E)"], ["search", "Search", Icons.search, "Search in files (Ctrl+Shift+F)"],
+                        ["git", "Git", Icons.git, "Source control (Ctrl+Shift+G)"]]
                 delegate: Item {
                     required property var modelData
                     width: (switcher.width - 8) / 3
@@ -76,8 +77,11 @@ Rectangle {
                             }
                         }
                     }
+                    Tip { text: modelData[3]; shown: segMouse.containsMouse }
                     MouseArea {
+                        id: segMouse
                         anchors.fill: parent
+                        hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: modelData[0] === "search" ? root.showSearch("") : modelData[0] === "git" ? root.showGit() : root.showFiles()
                     }
@@ -139,8 +143,8 @@ Rectangle {
             font.pixelSize: 15
             font.weight: Font.DemiBold
         }
-        IconButton { icon: Icons.collapse; size: 32; onClicked: Workspace.fileTree.collapseAll() }
-        IconButton { icon: Icons.folder; size: 32; onClicked: root.openFolderRequested() }
+        IconButton { icon: Icons.collapse; tooltip: "Collapse all folders"; size: 32; onClicked: Workspace.fileTree.collapseAll() }
+        IconButton { icon: Icons.folder; tooltip: "Open folder (Ctrl+O)"; size: 32; onClicked: root.openFolderRequested() }
     }
 
     ListView {

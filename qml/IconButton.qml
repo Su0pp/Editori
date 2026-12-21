@@ -8,6 +8,7 @@ Item {
     property color iconColor: Theme.fgDim
     property int size: 36
     property string tooltip
+    property real iconRotation: 0    // turns the glyph only, so the tooltip stays put
     signal clicked()
     implicitWidth: size
     implicitHeight: size
@@ -24,6 +25,7 @@ Item {
         anchors.centerIn: parent
         width: root.size * 0.5; height: width
         path: root.icon
+        rotation: root.iconRotation
         color: mouse.containsMouse ? Theme.fg : root.iconColor
     }
     MouseArea {
@@ -33,4 +35,5 @@ Item {
         cursorShape: Qt.PointingHandCursor
         onClicked: root.clicked()
     }
+    Tip { text: root.tooltip; shown: mouse.containsMouse && !mouse.pressed }
 }

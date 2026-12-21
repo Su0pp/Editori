@@ -2,9 +2,9 @@
 Type=Application
 Name=Editori
 GenericName=Code Editor
-Comment=Code editor in Tokyo Night
+Comment=Edit code
 Exec=editori %F
-Icon=accessories-text-editor
+Icon=editori
 Terminal=false
 Categories=Development;TextEditor;IDE;
 MimeType=text/plain;inode/directory;

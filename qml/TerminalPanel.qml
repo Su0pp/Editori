@@ -97,6 +97,7 @@ Rectangle {
                         color: closeMouse.containsMouse ? Theme.surfaceHigh : "transparent"
                         SvgIcon { anchors.centerIn: parent; width: 13; height: 13; path: Icons.close; color: closeMouse.containsMouse ? Theme.fg : Theme.muted }
                         MouseArea { id: closeMouse; anchors.fill: parent; hoverEnabled: true; onClicked: panel.terms.close(tab.index) }
+                        Tip { text: "Close terminal"; shown: closeMouse.containsMouse }
                     }
                 }
                 MouseArea {
@@ -112,8 +113,8 @@ Rectangle {
                 }
             }
         }
-        IconButton { icon: Icons.plus; size: 30; onClicked: panel.newTerminal() }
-        IconButton { icon: Icons.chevron; rotation: 90; size: 30; onClicked: panel.hideRequested() }
+        IconButton { icon: Icons.plus; tooltip: "New terminal (Ctrl+Shift+`)"; size: 30; onClicked: panel.newTerminal() }
+        IconButton { icon: Icons.chevron; iconRotation: 90; tooltip: "Hide terminal (Ctrl+`)"; size: 30; onClicked: panel.hideRequested() }
     }
 
     Item {
