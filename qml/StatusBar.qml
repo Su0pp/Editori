@@ -8,6 +8,7 @@ RowLayout {
     property var file
     signal goToLineRequested()
     signal languageRequested()
+    signal branchRequested()
     spacing: 6
 
     component ClickChip: StatusChip {
@@ -21,6 +22,15 @@ RowLayout {
         visible: Workspace.rootName !== ""
         text: Workspace.rootName
         textColor: Theme.muted
+    }
+    ClickChip {
+        visible: Workspace.git.isRepo
+        text: "⎇ " + Workspace.git.branch
+              + (Workspace.git.behind > 0 ? "  ↓" + Workspace.git.behind : "")
+              + (Workspace.git.ahead > 0 ? "  ↑" + Workspace.git.ahead : "")
+              + (Workspace.git.stagedCount + Workspace.git.changeCount > 0 ? "  •" : "")
+        textColor: Theme.magenta
+        onClicked: root.branchRequested()
     }
     Item { Layout.fillWidth: true }
     StatusChip {

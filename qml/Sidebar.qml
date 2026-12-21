@@ -7,9 +7,13 @@ Rectangle {
     signal openRequested(string path, bool preview)
     signal openFolderRequested()
     signal openMatch(string path, int line, int col, int length)
+    signal openDiff(string path, bool staged)
+    signal branchPickerRequested()
     property string view: "files"
     function showSearch(prefill) { view = "search"; Qt.callLater(() => searchView.focusQuery(prefill)) }
     function showFiles() { view = "files" }
+    function showGit() { view = "git"; Qt.callLater(gitView.focusMessage) }
+    readonly property var git: Workspace.git
 
     // Files | Search switcher (M3 segmented pill)
     Rectangle {
@@ -20,10 +24,10 @@ Rectangle {
         color: Theme.surface
         Rectangle {
             id: thumb
-            width: (switcher.width - 8) / 2
+            width: (switcher.width - 8) / 3
             height: switcher.height - 8
             y: 4
-            x: root.view === "files" ? 4 : switcher.width / 2
+            x: 4 + width * (root.view === "files" ? 0 : root.view === "search" ? 1 : 2)
             radius: height / 2
             color: Theme.tint(Theme.blue, 0.18)
             Behavior on x { NumberAnimation { duration: Theme.durMed; easing.type: Easing.OutBack } }
@@ -32,10 +36,10 @@ Rectangle {
             anchors.fill: parent
             anchors.margins: 4
             Repeater {
-                model: [["files", "Files", Icons.folder], ["search", "Search", Icons.search]]
+                model: [["files", "Files", Icons.folder], ["search", "Search", Icons.search], ["git", "Git", Icons.git]]
                 delegate: Item {
                     required property var modelData
-                    width: (switcher.width - 8) / 2
+                    width: (switcher.width - 8) / 3
                     height: switcher.height - 8
                     Row {
                         anchors.centerIn: parent
@@ -54,15 +58,41 @@ Rectangle {
                             font.pixelSize: 13
                             font.weight: Font.DemiBold
                         }
+                        Rectangle {  // change count badge
+                            visible: modelData[0] === "git" && root.git.isRepo && root.git.stagedCount + root.git.changeCount > 0
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Math.max(18, badge.implicitWidth + 10)
+                            height: 18
+                            radius: 9
+                            color: Theme.tint(Theme.orange, 0.22)
+                            Text {
+                                id: badge
+                                anchors.centerIn: parent
+                                text: root.git.stagedCount + root.git.changeCount
+                                color: Theme.orange
+                                font.family: Theme.uiFont
+                                font.pixelSize: 10
+                                font.weight: Font.Bold
+                            }
+                        }
                     }
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: modelData[0] === "search" ? root.showSearch("") : root.showFiles()
+                        onClicked: modelData[0] === "search" ? root.showSearch("") : modelData[0] === "git" ? root.showGit() : root.showFiles()
                     }
                 }
             }
         }
+    }
+
+    GitView {
+        id: gitView
+        visible: root.view === "git"
+        anchors { left: parent.left; right: parent.right; top: switcher.bottom; bottom: parent.bottom; topMargin: 10; bottomMargin: 10 }
+        onOpenDiff: (path, staged) => root.openDiff(path, staged)
+        onOpenFile: (path) => root.openRequested(path, false)
+        onBranchPickerRequested: root.branchPickerRequested()
     }
 
     SearchView {
@@ -133,6 +163,11 @@ Rectangle {
             required property bool expanded
             required property string suffix
             readonly property bool current: !!Workspace.currentFile && path === Workspace.currentFile.path
+            readonly property string gitStatus: {
+                root.git.statusRevision  // re-evaluate when statuses change
+                const rel = root.git.relativePath(path)
+                return rel === "" ? "" : isDir ? root.git.folderStatus(rel) : root.git.fileStatus(rel)
+            }
             width: ListView.view.width
             height: 30
 
@@ -167,14 +202,34 @@ Rectangle {
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: row.width - 70 - row.depth * 14
+                    width: row.width - 88 - row.depth * 14
                     text: row.name
                     elide: Text.ElideRight
-                    color: row.current ? Theme.blue : row.name.startsWith(".") ? Theme.muted : Theme.fgDim
+                    color: row.current ? Theme.blue : row.gitStatus !== "" ? Theme.gitColor(row.gitStatus)
+                         : row.name.startsWith(".") ? Theme.muted : Theme.fgDim
                     font.family: Theme.uiFont
                     font.pixelSize: 13
                     font.weight: row.current ? Font.DemiBold : Font.Normal
                 }
+            }
+            Text {
+                visible: row.gitStatus !== "" && !row.isDir
+                anchors.right: parent.right
+                anchors.rightMargin: 20
+                anchors.verticalCenter: parent.verticalCenter
+                text: row.gitStatus
+                color: Theme.gitColor(row.gitStatus)
+                font.family: "JetBrains Mono"
+                font.pixelSize: 11
+                font.weight: Font.Bold
+            }
+            Rectangle {
+                visible: row.gitStatus !== "" && row.isDir
+                anchors.right: parent.right
+                anchors.rightMargin: 22
+                anchors.verticalCenter: parent.verticalCenter
+                width: 6; height: 6; radius: 3
+                color: Theme.gitColor(row.gitStatus)
             }
             MouseArea {
                 id: rowMouse

@@ -17,6 +17,8 @@ ApplicationWindow {
     font.family: Theme.uiFont
 
     property bool sidebarShown: true
+    property bool terminalShown: false
+    property real terminalHeight: 290
     property real sidebarWidth: 270
     property var groupRatios: [1, 1, 1]
     property bool closeConfirmed: false
@@ -31,12 +33,12 @@ ApplicationWindow {
     property var saveAsTarget: null
 
     function save(file, then) {
-        if (!file) return
+        if (!file || file.isDiff) return
         if (file.isUntitled) { saveAs(file, then); return }
         if (Workspace.saveFile(file) && then) then()
     }
     function saveAs(file, then) {
-        if (!file) return
+        if (!file || file.isDiff) return
         saveAsTarget = file
         pendingAfterSave = then || null
         saveDialog.currentFile = file.isUntitled ? "" : "file://" + file.path
@@ -61,6 +63,25 @@ ApplicationWindow {
         sidebar.showSearch(activeView ? activeView.singleLineSelection() : "")
     }
 
+    // Ctrl+` / Ctrl+Ö: open and focus the terminal; again from the terminal hides it.
+    function toggleTerminal() {
+        if (terminalShown && terminalPanel.terminalFocused) { terminalShown = false; focusActive(); return }
+        terminalShown = true
+        if (Workspace.terminals.count === 0) Workspace.newTerminal()
+        Qt.callLater(terminalPanel.focusTerminal)
+    }
+    function newTerminal() {
+        terminalShown = true
+        terminalPanel.newTerminal()
+    }
+
+    function showGit() { win.sidebarShown = true; sidebar.showGit() }
+    function openCurrentChanges() {
+        const f = Workspace.currentFile
+        if (f && !f.isUntitled && !f.isDiff && !Workspace.openDiff(f.path, false))
+            Workspace.setNotice(f.name + " isn't inside a git repository.")
+    }
+
     function closeCurrentTab() {
         const g = Workspace.activeGroup
         if (g && g.currentIndex >= 0) closeTab(Workspace.activeGroupIndex, g.currentIndex)
@@ -74,6 +95,8 @@ ApplicationWindow {
         if (untitled.length === 0) { done(); return }
         saveAs(untitled[0], () => saveEverythingThen(done))
     }
+
+    onActiveChanged: if (active) Workspace.git.refresh()   // pick up changes made outside Editori
 
     onClosing: (close) => {
         if (closeConfirmed) return
@@ -97,6 +120,18 @@ ApplicationWindow {
         { title: "Find Previous", keys: "Shift+F3", run: () => { if (activePanel) activePanel.findPrevious() } },
         { title: "Search: Find in Files", keys: "Ctrl+Shift+F", run: () => findInFiles() },
         { title: "View: Show Files", keys: "Ctrl+Shift+E", run: () => { win.sidebarShown = true; sidebar.showFiles() } },
+        { title: "Terminal: Toggle Terminal", keys: "Ctrl+` / Ctrl+Ö", run: () => toggleTerminal() },
+        { title: "Terminal: New Terminal", keys: "Ctrl+Shift+` / Ctrl+Shift+Ö", run: () => newTerminal() },
+        { title: "Terminal: Kill Active Terminal", keys: "", run: () => { const t = Workspace.terminals; if (t.currentIndex >= 0) t.close(t.currentIndex) } },
+        { title: "View: Show Source Control", keys: "Ctrl+Shift+G", run: () => showGit() },
+        { title: "Git: Commit", keys: "", run: () => showGit() },
+        { title: "Git: Open Changes (current file)", keys: "", run: () => openCurrentChanges() },
+        { title: "Git: Stage All Changes", keys: "", run: () => Workspace.git.stageAll() },
+        { title: "Git: Unstage All Changes", keys: "", run: () => Workspace.git.unstageAll() },
+        { title: "Git: Checkout to… / Create Branch…", keys: "", run: () => quickOpen.openBranches() },
+        { title: "Git: Pull", keys: "", run: () => Workspace.git.pull() },
+        { title: "Git: Push", keys: "", run: () => Workspace.git.push() },
+        { title: "Git: Refresh", keys: "", run: () => Workspace.git.refresh() },
         { title: "File: New File", keys: "Ctrl+N", run: () => Workspace.newFile() },
         { title: "File: Open Folder…", keys: "Ctrl+O", run: () => folderDialog.open() },
         { title: "File: Save", keys: "Ctrl+S", run: () => save(Workspace.currentFile) },
@@ -137,6 +172,9 @@ ApplicationWindow {
     Shortcut { sequence: "F1"; onActivated: quickOpen.openWith(">") }
     Shortcut { sequence: "Ctrl+G"; onActivated: quickOpen.openWith(":") }
     Shortcut { sequence: "Ctrl+O"; onActivated: folderDialog.open() }
+    Shortcut { sequence: "Ctrl+Shift+G"; onActivated: showGit() }
+    Shortcut { sequences: ["Ctrl+`", "Ctrl+Ö"]; onActivated: toggleTerminal() }
+    Shortcut { sequences: ["Ctrl+Shift+`", "Ctrl+~", "Ctrl+Shift+Ö"]; onActivated: newTerminal() }
     Shortcut { sequence: "Ctrl+F"; onActivated: if (activePanel) activePanel.openFind(false) }
     Shortcut { sequence: "Ctrl+H"; onActivated: if (activePanel) activePanel.openFind(true) }
     Shortcut { sequence: "F3"; onActivated: if (activePanel) activePanel.findNext() }
@@ -200,6 +238,7 @@ ApplicationWindow {
         commands: win.commands
         onFileChosen: (path) => Workspace.openFile(path, false)
         onLineChosen: (line, col) => { if (win.activeView) win.activeView.goToPosition(line - 1, col - 1); Qt.callLater(win.focusActive) }
+        onBranchChosen: (name, create) => { if (create) Workspace.git.createBranch(name); else Workspace.git.checkout(name) }
         onLanguageChosen: (name) => { if (Workspace.currentFile) Workspace.currentFile.setLanguage(name); Qt.callLater(win.focusActive) }
         onClosed: Qt.callLater(win.focusActive)
     }
@@ -218,6 +257,8 @@ ApplicationWindow {
             Behavior on opacity { NumberAnimation { duration: Theme.durFast } }
             onOpenRequested: (path, preview) => Workspace.openFile(path, preview)
             onOpenMatch: (path, line, col, length) => win.openAt(path, line, col, length)
+            onOpenDiff: (path, staged) => Workspace.openDiff(path, staged)
+            onBranchPickerRequested: quickOpen.openBranches()
             onOpenFolderRequested: folderDialog.open()
         }
         MouseArea {
@@ -237,8 +278,8 @@ ApplicationWindow {
 
         Item {
             id: editorArea
-            anchors { left: sidebar.right; right: parent.right; top: parent.top; bottom: statusBar.top
-                      leftMargin: win.sidebarShown ? Theme.gap : 0; bottomMargin: 6 }
+            anchors { left: sidebar.right; right: parent.right; top: parent.top; bottom: terminalPanel.top
+                      leftMargin: win.sidebarShown ? Theme.gap : 0; bottomMargin: win.terminalShown ? Theme.gap : 0 }
             readonly property real totalRatio: {
                 let t = 0
                 for (let i = 0; i < Workspace.groupCount; ++i) t += win.groupRatios[i]
@@ -293,6 +334,34 @@ ApplicationWindow {
             }
         }
 
+        TerminalPanel {
+            id: terminalPanel
+            anchors { left: editorArea.left; right: parent.right; bottom: statusBar.top; bottomMargin: 6 }
+            height: win.terminalShown ? Math.min(win.terminalHeight, parent.height - 160) : 0
+            visible: height > 1
+            Behavior on height { enabled: !terminalHandle.pressed; NumberAnimation { id: terminalAnim; duration: Theme.durMed; easing.type: Easing.OutCubic } }
+            settled: win.terminalShown && !terminalAnim.running
+            onHideRequested: { win.terminalShown = false; win.focusActive() }
+            Connections {
+                target: Workspace.terminals
+                function onCountChanged() { if (Workspace.terminals.count === 0 && win.terminalShown) { win.terminalShown = false; win.focusActive() } }
+            }
+        }
+        MouseArea {
+            id: terminalHandle
+            visible: win.terminalShown
+            anchors { left: terminalPanel.left; right: terminalPanel.right; bottom: terminalPanel.top }
+            height: Theme.gap
+            cursorShape: Qt.SplitVCursor
+            property real startY
+            property real startH
+            onPressed: (m) => { startY = mapToItem(null, 0, m.y).y; startH = win.terminalHeight }
+            onPositionChanged: (m) => {
+                if (!pressed) return
+                win.terminalHeight = Math.max(120, Math.min(win.height - 220, startH - (mapToItem(null, 0, m.y).y - startY)))
+            }
+        }
+
         StatusBar {
             id: statusBar
             anchors { left: editorArea.left; right: parent.right; bottom: parent.bottom }
@@ -301,6 +370,7 @@ ApplicationWindow {
             file: Workspace.currentFile
             onGoToLineRequested: quickOpen.openWith(":")
             onLanguageRequested: quickOpen.openLanguages()
+            onBranchRequested: quickOpen.openBranches()
         }
     }
 

@@ -1,6 +1,8 @@
 #include "openfile.h"
 #include "document.h"
 #include "highlighter.h"
+#include "gitgutter.h"
+#include "diffinfo.h"
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
@@ -9,8 +11,9 @@
 static constexpr qint64 kMaxFileSize = 64 * 1024 * 1024;
 
 OpenFile::OpenFile(QObject *parent)
-    : QObject(parent), m_doc(new Document(this)), m_hl(new Highlighter(m_doc, this))
+    : QObject(parent), m_doc(new Document(this)), m_hl(new Highlighter(m_doc, this)), m_gutter(new GitGutter(this))
 {
+    m_gutter->setDocumentObject(m_doc);
     connect(m_doc, &Document::modifiedChanged, this, &OpenFile::modifiedChanged);
     connect(m_hl, &Highlighter::definitionChanged, this, &OpenFile::languageChanged);
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this](const QString &p) {
@@ -24,6 +27,34 @@ OpenFile::~OpenFile() = default;
 
 QObject *OpenFile::document() const { return m_doc; }
 QObject *OpenFile::highlighter() const { return m_hl; }
+QObject *OpenFile::gitGutterObject() const { return m_gutter; }
+QObject *OpenFile::diffInfoObject() const { return m_diffInfo; }
+
+void OpenFile::makeDiff(const QString &sourcePath, bool staged)
+{
+    m_isDiff = true;
+    m_diffSource = sourcePath;
+    m_diffStaged = staged;
+    if (!m_diffInfo) m_diffInfo = new DiffInfo(this);
+    m_untitledName = QFileInfo(sourcePath).fileName() + (staged ? QStringLiteral(" (staged)") : QStringLiteral(" (changes)"));
+    m_hl->setDefinitionForFile(sourcePath);
+    m_doc->setReadOnly(true);
+    emit identityChanged();
+}
+
+void OpenFile::setDiff(const InlineDiff &diff)
+{
+    // Refreshes fire on every save and window focus; an unchanged diff must not reset the view.
+    if (m_hasDiff && diff.lines == m_lastDiff.lines && diff.kinds == m_lastDiff.kinds
+        && diff.oldNumbers == m_lastDiff.oldNumbers && diff.newNumbers == m_lastDiff.newNumbers)
+        return;
+    m_hasDiff = true;
+    m_lastDiff = diff;
+    m_doc->setReadOnly(false);
+    m_doc->setText(diff.lines.join(QLatin1Char('\n')));
+    m_doc->setReadOnly(true);
+    m_diffInfo->set(diff);
+}
 bool OpenFile::isModified() const { return m_doc->isModified(); }
 QString OpenFile::languageName() const { return m_hl->definitionName(); }
 QString OpenFile::name() const { return isUntitled() ? m_untitledName : QFileInfo(m_path).fileName(); }
@@ -100,6 +131,7 @@ bool OpenFile::save(QString *error)
     m_doc->markSaved();
     watch();
     emit modifiedChanged();
+    emit saved();
     return true;
 }
 

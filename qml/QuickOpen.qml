@@ -15,6 +15,9 @@ Popup {
     signal fileChosen(string path)
     signal lineChosen(int line, int column)
     signal languageChosen(string name)
+    signal branchChosen(string name, bool create)
+    property bool branchPicker: false
+    property var branchList: []        // [{name, remote}]
 
     parent: Overlay.overlay
     x: Math.round((parent.width - width) / 2)
@@ -28,13 +31,25 @@ Popup {
 
     function openWith(prefix) {
         languagePicker = false
+        branchPicker = false
         resultsFor = "\u0000"
         field.text = prefix
         open()
         field.input.forceActiveFocus()
         refresh()
     }
+    function openBranches() {
+        languagePicker = false
+        branchPicker = true
+        branchList = []
+        field.text = ""
+        open()
+        field.input.forceActiveFocus()
+        Workspace.git.listBranches()
+        refresh()
+    }
     function openLanguages() {
+        branchPicker = false
         languagePicker = true
         field.text = ""
         open()
@@ -44,6 +59,17 @@ Popup {
 
     function refresh() {
         const t = field.text
+        if (branchPicker) {
+            mode = "branch"
+            const names = branchList.map(b => b.name)
+            const hits = Workspace.fuzzyFilter(names, t).map(h => ({ html: h.html + (branchList[h.index].remote ? "   <font color=\"#565f89\">remote</font>" : "")
+                                                                          + (branchList[h.index].name === Workspace.git.branch ? "   <font color=\"#9ece6a\">current</font>" : ""),
+                                                                  name: branchList[h.index].name, create: false }))
+            const exact = names.indexOf(t.trim()) >= 0
+            items = (t.trim() !== "" && !exact ? [{ html: "Create branch <b>" + t.trim().replace(/</g, "&lt;") + "</b>", name: t.trim(), create: true }] : []).concat(hits)
+            list.currentIndex = 0
+            return
+        }
         if (languagePicker) {
             mode = "language"
             const langs = Workspace.languages()
@@ -77,6 +103,7 @@ Popup {
         else if (mode === "commands") { close(); Qt.callLater(it.run) }
         else if (mode === "line") { if (it.line !== undefined) { close(); lineChosen(it.line, it.col) } }
         else if (mode === "language") { close(); languageChosen(it.name) }
+        else if (mode === "branch") { close(); branchChosen(it.name, it.create) }
     }
 
     Connections {
@@ -89,6 +116,14 @@ Popup {
             if (root.acceptWhenReady) { root.acceptWhenReady = false; root.accept(0) }
         }
         function onReadyChanged() { if (root.opened && root.mode === "files") root.refresh() }
+    }
+    Connections {
+        target: Workspace.git
+        function onBranchesReady(local, remote) {
+            if (!root.branchPicker) return
+            root.branchList = local.map(n => ({ name: n, remote: false })).concat(remote.map(n => ({ name: n, remote: true })))
+            root.refresh()
+        }
     }
 
     background: Rectangle {
@@ -111,7 +146,9 @@ Popup {
             fontSize: 15
             icon: root.mode === "commands" ? Icons.bolt : root.mode === "line" ? Icons.hash
                 : root.mode === "language" ? Icons.code : Icons.search
-            placeholder: root.languagePicker ? "Select a language mode" : "Search files by name   ·   > commands   ·   : line"
+            placeholder: root.languagePicker ? "Select a language mode"
+                       : root.branchPicker ? "Switch branch, or type a name to create one"
+                       : "Search files by name   ·   > commands   ·   : line"
             onTextChanged: root.refresh()
             onUpPressed: list.decrementCurrentIndex()
             onDownPressed: list.incrementCurrentIndex()

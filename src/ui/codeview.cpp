@@ -1,6 +1,9 @@
 #include "codeview.h"
 #include "highlighter.h"
 #include "textsearch.h"
+#include "gitgutter.h"
+#include "linediff.h"
+#include "diffinfo.h"
 #include <QClipboard>
 #include <QCursor>
 #include <QFontDatabase>
@@ -109,12 +112,22 @@ void CodeView::setDocumentObject(QObject *o)
         connect(m_doc, &Document::reset, this, [this] {
             m_saved = {Cursor{}};
             m_savedPrimary = 0;
+            if (m_diff) {  // a refreshed diff keeps the reader's place (clamped by updateMetrics)
+                m_keepViewOnReset = true;
+                return;
+            }
             m_contentY = m_targetY = 0;
             m_contentX = 0;
             emit contentYChanged();
             emit contentXChanged();
         });
         connect(m_doc, &Document::cursorsChanged, this, [this] {
+            if (m_keepViewOnReset) {   // the cursor reset that follows a diff refresh: don't scroll to it
+                m_keepViewOnReset = false;
+                setContentY(m_contentY);
+                update();
+                return;
+            }
             if (!ownsCursors()) { update(); return; }
             if (m_drag == DragNone) ensureCursorVisible();
             restartBlink();
@@ -157,6 +170,30 @@ void CodeView::setFindController(QObject *o)
     m_find = f;
     if (m_find) connect(m_find, &FindController::matchesChanged, this, [this] { update(); });
     emit findControllerChanged();
+    update();
+}
+
+QObject *CodeView::gitGutter() const { return m_gutter; }
+
+void CodeView::setGitGutter(QObject *o)
+{
+    if (o == m_gutter) return;
+    if (m_gutter) disconnect(m_gutter, nullptr, this, nullptr);
+    m_gutter = o;
+    if (auto *g = qobject_cast<GitGutter *>(o)) connect(g, &GitGutter::marksChanged, this, [this] { update(); });
+    emit gitGutterChanged();
+    update();
+}
+
+QObject *CodeView::diffInfo() const { return m_diff; }
+
+void CodeView::setDiffInfo(QObject *o)
+{
+    if (o == m_diff) return;
+    if (m_diff) disconnect(m_diff, nullptr, this, nullptr);
+    m_diff = o;
+    if (auto *d = qobject_cast<DiffInfo *>(o)) connect(d, &DiffInfo::changed, this, [this] { invalidateLayouts(); update(); });
+    emit diffInfoChanged();
     update();
 }
 
@@ -352,6 +389,23 @@ void CodeView::paint(QPainter *p)
     const bool focused = hasActiveFocus();
     const auto &cursors = viewCursors();
 
+    // Diff documents: tinted added/removed lines, muted separators.
+    auto *diff = qobject_cast<DiffInfo *>(m_diff.data());
+    if (diff) {
+        for (int line = first; line <= last; ++line) {
+            const int k = diff->kindAt(line);
+            if (k == DiffLineKind::Context) continue;
+            const QColor c = k == DiffLineKind::Added ? QColor(158, 206, 106, 38)
+                           : k == DiffLineKind::Removed ? QColor(247, 118, 142, 38) : QColor(41, 46, 66, 150);
+            const qreal y = line * m_lineHeight - m_contentY;
+            p->fillRect(QRectF(0, y, width(), m_lineHeight), c);
+            if (k != DiffLineKind::Separator) {
+                const QColor bar = k == DiffLineKind::Added ? QColor("#9ece6a") : QColor("#f7768e");
+                p->fillRect(QRectF(0, y, 3, m_lineHeight), bar);
+            }
+        }
+    }
+
     // Current-line highlight (lines with an empty-selection caret).
     QSet<int> caretLines;
     for (const Cursor &c : cursors) caretLines.insert(c.pos.line);
@@ -444,6 +498,30 @@ void CodeView::paint(QPainter *p)
     }
     p->restore();
 
+    // Git change markers in the gutter.
+    if (auto *g = qobject_cast<GitGutter *>(m_gutter.data())) {
+        const qreal bx = m_gutterWidth - m_charWidth * 1.05;
+        for (int line = first; line <= last; ++line) {
+            const int m = g->markAt(line);
+            if (!m) continue;
+            const qreal y = line * m_lineHeight - m_contentY;
+            if (m & (GutterMark::Added | GutterMark::Modified)) {
+                const QColor c = (m & GutterMark::Added) ? QColor("#9ece6a") : QColor("#7aa2f7");
+                roundedRect(p, QRectF(bx, y + 1, 3, m_lineHeight - 2), 1.5, c);
+            }
+            auto wedge = [&](qreal wy) {
+                QPainterPath path;
+                path.moveTo(bx - 1, wy - 4);
+                path.lineTo(bx + 5, wy);
+                path.lineTo(bx - 1, wy + 4);
+                path.closeSubpath();
+                p->fillPath(path, QColor("#f7768e"));
+            };
+            if (m & GutterMark::DeletedAbove) wedge(y);
+            if (m & GutterMark::DeletedBelow) wedge(y + m_lineHeight);
+        }
+    }
+
     // Gutter line numbers.
     QFont nf = m_font;
     nf.setPointSizeF(m_font.pointSizeF() * 0.92);
@@ -454,7 +532,14 @@ void CodeView::paint(QPainter *p)
         p->setPen(cur ? m_currentLineNumberColor : m_lineNumberColor);
         const qreal y = line * m_lineHeight - m_contentY;
         const QRectF r(0, y, m_gutterWidth - m_charWidth * 1.6, m_lineHeight);
-        p->drawText(r, Qt::AlignRight | Qt::AlignVCenter, QString::number(line + 1));
+        int number = line + 1;
+        if (diff) {
+            const int k = diff->kindAt(line);
+            number = k == DiffLineKind::Removed ? diff->oldNumberAt(line) : diff->newNumberAt(line);
+            if (k == DiffLineKind::Added) p->setPen(QColor("#9ece6a"));
+            else if (k == DiffLineKind::Removed) p->setPen(QColor("#f7768e"));
+        }
+        if (number > 0) p->drawText(r, Qt::AlignRight | Qt::AlignVCenter, QString::number(number));
     }
 }
 

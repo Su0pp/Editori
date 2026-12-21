@@ -377,6 +377,7 @@ void Document::pushGroup(Group &g, Kind kind)
 
 void Document::applyEdits(const QVector<Edit> &rawEdits, Kind kind)
 {
+    if (m_readOnly) return;
     // Edits that reach outside their own cursor (pair delete, soft-tab backspace)
     // may overlap a neighbour's edit; clip each one to start after the previous.
     QVector<Edit> edits = rawEdits;
@@ -429,7 +430,7 @@ void Document::applyEdits(const QVector<Edit> &rawEdits, Kind kind)
 
 void Document::applyRaw(const QVector<Edit> &edits, Kind kind, const QVector<Cursor> *explicitAfter)
 {
-    if (edits.isEmpty()) return;
+    if (edits.isEmpty() || m_readOnly) return;
     const bool wasModified = isModified();
     Group g;
     g.before = m_cursors;
@@ -748,7 +749,7 @@ void Document::deleteLines()
 
 void Document::undo()
 {
-    if (!canUndo()) return;
+    if (!canUndo() || m_readOnly) return;
     const bool wasModified = isModified();
     const Group &g = m_undo.at(--m_undoPos);
     for (int i = g.ops.size() - 1; i >= 0; --i) {
@@ -770,7 +771,7 @@ void Document::undo()
 
 void Document::redo()
 {
-    if (!canRedo()) return;
+    if (!canRedo() || m_readOnly) return;
     const bool wasModified = isModified();
     const Group &g = m_undo.at(m_undoPos++);
     for (const Op &op : g.ops) {

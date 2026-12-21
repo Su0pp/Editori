@@ -50,6 +50,15 @@ QtObject {
         return muted
     }
 
+    function gitColor(status) {
+        switch (status) {
+        case "M": case "R": return yellow
+        case "A": case "U": return green
+        case "D": case "C": return red
+        }
+        return muted
+    }
+
     // Springy M3 Expressive motion
     readonly property int durFast: 160
     readonly property int durMed: 280

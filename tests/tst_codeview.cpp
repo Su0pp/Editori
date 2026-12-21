@@ -1,3 +1,5 @@
+#include "openfile.h"
+#include "diffinfo.h"
 #include <QtTest>
 #include <QQuickWindow>
 #include <QElapsedTimer>
@@ -106,6 +108,24 @@ private slots:
         const double perKey = t.elapsed() / 40.0;
         qInfo() << "ms per keystroke incl. render:" << perKey;
         QVERIFY2(perKey < 40, qPrintable(QString::number(perKey)));
+    }
+    void refreshedDiffKeepsScrollPosition() {
+        OpenFile f;
+        f.makeDiff("/tmp/x.cpp", false);
+        QStringList a, b;
+        for (int i = 0; i < 400; ++i) { a << QString::number(i); b << QString::number(i); }
+        b[10] = "changed";
+        f.setDiff(buildInlineDiff(a, b, 1000));
+        CodeView v;
+        v.setSize(QSizeF(600, 300));
+        v.setDocumentObject(f.doc());
+        v.setDiffInfo(f.diffInfoObject());
+        v.setContentY(2000);
+        QVERIFY(v.contentY() > 1000);
+        const qreal y = v.contentY();
+        b[20] = "also changed";
+        f.setDiff(buildInlineDiff(a, b, 1000));
+        QCOMPARE(v.contentY(), y);
     }
 };
 QTEST_MAIN(TstCodeView)

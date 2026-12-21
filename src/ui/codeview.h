@@ -10,6 +10,8 @@
 
 class Highlighter;
 class FindController;
+class GitGutter;
+class DiffInfo;
 class QTextLayout;
 
 // Custom code editor surface: paints only visible lines, handles VS Code-style
@@ -38,6 +40,8 @@ class CodeView : public QQuickPaintedItem {
     Q_PROPERTY(QColor caretColor MEMBER m_caretColor NOTIFY colorsChanged)
     Q_PROPERTY(QColor indentGuideColor MEMBER m_indentGuideColor NOTIFY colorsChanged)
     Q_PROPERTY(QObject *findController READ findController WRITE setFindController NOTIFY findControllerChanged)
+    Q_PROPERTY(QObject *gitGutter READ gitGutter WRITE setGitGutter NOTIFY gitGutterChanged)
+    Q_PROPERTY(QObject *diffInfo READ diffInfo WRITE setDiffInfo NOTIFY diffInfoChanged)
 
 public:
     explicit CodeView(QQuickItem *parent = nullptr);
@@ -79,6 +83,10 @@ public:
     Q_INVOKABLE bool runAction(const QString &name);
     Q_INVOKABLE void ensureCursorVisible();
     QObject *findController() const;
+    QObject *gitGutter() const;
+    void setGitGutter(QObject *o);
+    QObject *diffInfo() const;
+    void setDiffInfo(QObject *o);
     void setFindController(QObject *o);
     // Make this view's cursors the document's live cursors (done on focus).
     Q_INVOKABLE void claimCursors();
@@ -94,6 +102,8 @@ signals:
     void cursorInfoChanged();
     void colorsChanged();
     void findControllerChanged();
+    void gitGutterChanged();
+    void diffInfoChanged();
 
 protected:
     void keyPressEvent(QKeyEvent *e) override;
@@ -137,6 +147,9 @@ private:
     int m_savedPrimary = 0;
     QPointer<Highlighter> m_hl;
     QPointer<FindController> m_find;
+    QPointer<QObject> m_gutter;   // GitGutter
+    bool m_keepViewOnReset = false;
+    QPointer<QObject> m_diff;     // DiffInfo for read-only diff documents
     QFont m_font;
     qreal m_baseFontSize = 11;
     qreal m_lineHeight = 20;

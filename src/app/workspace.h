@@ -9,6 +9,8 @@ class GroupListModel;
 class FileIndex;
 class OpenFile;
 class ProjectSearch;
+class TerminalList;
+class GitRepo;
 
 // The open folder, the open files and the editor groups (up to 3, side by side).
 class Workspace : public QObject {
@@ -18,6 +20,8 @@ class Workspace : public QObject {
     Q_PROPERTY(QObject *fileTree READ fileTree CONSTANT)
     Q_PROPERTY(QObject *fileIndex READ fileIndex CONSTANT)
     Q_PROPERTY(QObject *projectSearch READ projectSearch CONSTANT)
+    Q_PROPERTY(QObject *terminals READ terminals CONSTANT)
+    Q_PROPERTY(QObject *git READ git CONSTANT)
     Q_PROPERTY(QVariantList groups READ groupsVariant NOTIFY groupsChanged)
     Q_PROPERTY(int groupCount READ groupCount NOTIFY groupsChanged)
     Q_PROPERTY(QObject *groupsModel READ groupsModel CONSTANT)
@@ -36,6 +40,9 @@ public:
     QObject *fileTree() const { return m_tree; }
     QObject *fileIndex() const;
     QObject *projectSearch() const;
+    QObject *terminals() const;
+    QObject *git() const;
+    Q_INVOKABLE int newTerminal();
     int groupCount() const { return m_groups.size(); }
     EditorGroup *group(int i) const { return m_groups.value(i); }
     QVariantList groupsVariant() const;
@@ -53,6 +60,8 @@ public:
     Q_INVOKABLE QString lastFolder() const;
     Q_INVOKABLE bool openFile(const QString &pathOrUrl, bool preview = false, int group = -1);
     Q_INVOKABLE void newFile();
+    // Opens (or refreshes) a read-only inline diff of a file: working tree vs index, or index vs HEAD.
+    Q_INVOKABLE bool openDiff(const QString &path, bool staged);
     Q_INVOKABLE bool tabNeedsPrompt(int group, int index) const;
     Q_INVOKABLE void closeTab(int group, int index);
     Q_INVOKABLE void pinTab(int group, int index);
@@ -85,11 +94,16 @@ private:
     void release(OpenFile *f);
     OpenFile *fileForPath(const QString &path, QString *error);
     int nextUntitledNumber() const;
+    void updateGutter(OpenFile *f);
+    void refreshDiff(OpenFile *f);
+    void watchFile(OpenFile *f);
     static QString toLocalPath(const QString &pathOrUrl);
 
     FileTreeModel *m_tree;
     FileIndex *m_index;
     ProjectSearch *m_search;
+    TerminalList *m_terminals;
+    GitRepo *m_git;
     QVector<EditorGroup *> m_groups;
     GroupListModel *m_groupModel;
     QVector<OpenFile *> m_files;

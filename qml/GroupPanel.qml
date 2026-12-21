@@ -122,6 +122,8 @@ Rectangle {
                         caretColor: Theme.blue
                         indentGuideColor: "#24283b"
                         findController: findCtl
+                        gitGutter: ed.file.gitGutter
+                        diffInfo: ed.file.isDiff ? ed.file.diffInfo : null
                         onActiveFocusChanged: if (activeFocus) Workspace.activeGroupIndex = panel.groupIndex
                     }
                     ScrollPill { view: code; anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.right: parent.right; anchors.bottomMargin: 14; width: 14 }

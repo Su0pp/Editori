@@ -83,6 +83,9 @@ public:
     void markSaved();
 
     // The view whose cursors currently live in this document (others keep their own).
+    bool isReadOnly() const { return m_readOnly; }
+    void setReadOnly(bool ro) { m_readOnly = ro; }
+
     QObject *cursorOwner() const { return m_cursorOwner; }
     void setCursorOwner(QObject *o) { m_cursorOwner = o; }
     static TextPos mapThroughEdit(TextPos p, TextPos a, TextPos b, TextPos e);
@@ -131,4 +134,5 @@ protected:
     bool m_breakMerge = false;
     bool m_autoClose = true;
     QObject *m_cursorOwner = nullptr;
+    bool m_readOnly = false;
 };

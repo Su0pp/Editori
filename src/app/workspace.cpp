@@ -4,24 +4,44 @@
 #include "fileindex.h"
 #include "fuzzy.h"
 #include "projectsearch.h"
+#include "terminallist.h"
+#include "gitrepo.h"
+#include "gitgutter.h"
+#include "diffinfo.h"
+#include <QPointer>
 #include "highlighter.h"
 #include "openfile.h"
 #include <KSyntaxHighlighting/Definition>
 #include <KSyntaxHighlighting/Repository>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QSettings>
 #include <QUrl>
 
 Workspace::Workspace(QObject *parent)
     : QObject(parent), m_tree(new FileTreeModel(this)), m_index(new FileIndex(this)),
-      m_search(new ProjectSearch(this)), m_groupModel(new GroupListModel(&m_groups, this))
+      m_search(new ProjectSearch(this)), m_terminals(new TerminalList(this)), m_git(new GitRepo(this)),
+      m_groupModel(new GroupListModel(&m_groups, this))
 {
     m_search->setOpenFiles([this] { return m_files; });
     connect(m_tree, &FileTreeModel::rootPathChanged, this, &Workspace::rootChanged);
     connect(m_tree, &FileTreeModel::rootPathChanged, this, [this] {
         m_index->setRoot(rootPath());
         m_search->setRoot(rootPath());
+        m_git->setRoot(rootPath());
+    });
+    // Index or HEAD moved (stage, commit, checkout...): re-read every gutter base and diff.
+    connect(m_git, &GitRepo::indexChanged, this, [this] {
+        for (OpenFile *f : m_files) {
+            if (f->isDiff()) refreshDiff(f);
+            else updateGutter(f);
+        }
+    });
+    // Any other refresh can only change the working tree side of unstaged diffs.
+    connect(m_git, &GitRepo::statusChanged, this, [this] {
+        for (OpenFile *f : m_files)
+            if (f->isDiff() && !f->diffStaged()) refreshDiff(f);
     });
     createGroup(0);
 }
@@ -40,6 +60,76 @@ QVariantList Workspace::groupsVariant() const
 QObject *Workspace::fileIndex() const { return m_index; }
 QObject *Workspace::groupsModel() const { return m_groupModel; }
 QObject *Workspace::projectSearch() const { return m_search; }
+QObject *Workspace::terminals() const { return m_terminals; }
+QObject *Workspace::git() const { return m_git; }
+
+void Workspace::updateGutter(OpenFile *f)
+{
+    const QString rel = f->isUntitled() ? QString() : m_git->relativePath(f->path());
+    if (rel.isEmpty() || !m_git->isRepo() || m_git->fileStatus(rel) == QLatin1String("U")) {
+        f->gutter()->setBase(QString(), false);
+        return;
+    }
+    QPointer<OpenFile> guard(f);
+    m_git->readBlob(QStringLiteral(":") + rel, [guard](bool ok, const QByteArray &data) {
+        if (guard) guard->gutter()->setBase(ok ? QString::fromUtf8(data) : QString(), ok);
+    });
+}
+
+bool Workspace::openDiff(const QString &pathOrUrl, bool staged)
+{
+    const QString path = toLocalPath(pathOrUrl);
+    if (!m_git->isRepo() || m_git->relativePath(path).isEmpty()) return false;
+    OpenFile *f = nullptr;
+    for (OpenFile *o : m_files) if (o->isDiff() && o->diffSource() == path && o->diffStaged() == staged) f = o;
+    EditorGroup *g = activeGroup();
+    if (!f) {
+        f = new OpenFile(this);
+        f->makeDiff(path, staged);
+        m_files.append(f);
+    }
+    const int existing = g->indexOf(f);
+    if (existing >= 0) g->setCurrentIndex(existing);
+    else g->insertTab(g->currentIndex() + 1, f, false);
+    refreshDiff(f);
+    emit activeChanged();
+    return true;
+}
+
+void Workspace::refreshDiff(OpenFile *f)
+{
+    const QString rel = m_git->relativePath(f->diffSource());
+    if (rel.isEmpty()) return;
+    QPointer<OpenFile> guard(f);
+    const QString baseSpec = (f->diffStaged() ? QStringLiteral("HEAD:") : QStringLiteral(":")) + rel;
+    auto split = [](QString t) {
+        t.replace(QLatin1String("\r\n"), QLatin1String("\n"));
+        if (t.endsWith(QLatin1Char('\n'))) t.chop(1);
+        return t.isEmpty() ? QStringList() : t.split(QLatin1Char('\n'));
+    };
+    m_git->readBlob(baseSpec, [this, guard, rel, split](bool, const QByteArray &base) {
+        if (!guard) return;
+        const QStringList a = split(QString::fromUtf8(base));
+        auto finish = [guard, a, split](const QString &text) {
+            if (guard) guard->setDiff(buildInlineDiff(a, split(text)));
+        };
+        if (guard->diffStaged()) {
+            m_git->readBlob(QStringLiteral(":") + rel, [finish](bool, const QByteArray &idx) { finish(QString::fromUtf8(idx)); });
+            return;
+        }
+        for (OpenFile *o : m_files)  // working tree: use the editor buffer when the file is open
+            if (!o->isDiff() && o->path() == guard->diffSource()) { finish(o->doc()->text()); return; }
+        QFile file(guard->diffSource());
+        finish(file.open(QIODevice::ReadOnly) && file.size() < 5 * 1024 * 1024 ? QString::fromUtf8(file.readAll()) : QString());
+    });
+}
+
+void Workspace::watchFile(OpenFile *f)
+{
+    connect(f, &OpenFile::saved, m_git, &GitRepo::refresh);
+    updateGutter(f);
+}
+int Workspace::newTerminal() { return m_terminals->newTerminal(rootPath()); }
 
 QVariantList Workspace::fuzzyFilter(const QStringList &items, const QString &query) const
 {
@@ -215,6 +305,7 @@ OpenFile *Workspace::fileForPath(const QString &path, QString *error)
     auto *f = new OpenFile(this);
     if (!f->load(path, error)) { delete f; return nullptr; }
     connect(f, &OpenFile::diskNotice, this, &Workspace::setNotice);
+    watchFile(f);
     connect(f, &OpenFile::modifiedChanged, this, [this, f] {
         if (!f->isModified()) return;
         for (EditorGroup *g : m_groups) {  // editing pins a preview tab
@@ -347,6 +438,7 @@ bool Workspace::saveFileAs(QObject *obj, const QString &pathOrUrl)
     }
     QString error;
     if (!f->saveAs(path, &error)) { setNotice(error); return false; }
+    updateGutter(f);
     return true;
 }
 

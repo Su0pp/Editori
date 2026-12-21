@@ -3,6 +3,9 @@
 #include <QFileSystemWatcher>
 
 class Document;
+class GitGutter;
+class DiffInfo;
+#include "diffinfo.h"
 class Highlighter;
 
 // One file (or untitled buffer) open in the editor, shared by every tab showing it.
@@ -17,6 +20,9 @@ class OpenFile : public QObject {
     Q_PROPERTY(bool modified READ isModified NOTIFY modifiedChanged)
     Q_PROPERTY(QString languageName READ languageName NOTIFY languageChanged)
     Q_PROPERTY(QString eolName READ eolName NOTIFY identityChanged)
+    Q_PROPERTY(QObject *gitGutter READ gitGutterObject CONSTANT)
+    Q_PROPERTY(bool isDiff READ isDiff NOTIFY identityChanged)
+    Q_PROPERTY(QObject *diffInfo READ diffInfoObject CONSTANT)
 
 public:
     explicit OpenFile(QObject *parent = nullptr);
@@ -32,6 +38,15 @@ public:
     QObject *highlighter() const;
     Document *doc() const { return m_doc; }
     Highlighter *hl() const { return m_hl; }
+    GitGutter *gutter() const { return m_gutter; }
+    QObject *gitGutterObject() const;
+    // Diff tabs: read-only documents showing an inline diff of diffSource().
+    bool isDiff() const { return m_isDiff; }
+    QString diffSource() const { return m_diffSource; }
+    bool diffStaged() const { return m_diffStaged; }
+    QObject *diffInfoObject() const;
+    void makeDiff(const QString &sourcePath, bool staged);
+    void setDiff(const InlineDiff &diff);
     bool isModified() const;
     QString languageName() const;
     QString eolName() const;
@@ -50,12 +65,20 @@ signals:
     void modifiedChanged();
     void languageChanged();
     void diskNotice(const QString &notice);
+    void saved();
 
 private:
+    InlineDiff m_lastDiff;
+    bool m_hasDiff = false;
     void watch();
 
     Document *m_doc;
     Highlighter *m_hl;
+    GitGutter *m_gutter;
+    DiffInfo *m_diffInfo = nullptr;
+    bool m_isDiff = false;
+    QString m_diffSource;
+    bool m_diffStaged = false;
     QString m_path;
     QString m_untitledName;
     bool m_bom = false;

@@ -50,6 +50,24 @@ It's built in C++ and Qt Quick, so it starts instantly and stays light.
 - Replace across the whole project. Regex replacements support `$1`-style captures. Open files keep the change
   unsaved (and undoable); other files are saved with their line endings and encoding intact.
 
+**Integrated terminal**
+- Bottom panel with tabs that runs your shell in the project folder (Ctrl+` or Ctrl+Ö).
+- Powered by [libvterm](https://www.leonerd.org.uk/code/libvterm/): 256-colour and truecolor, wide characters and emoji,
+  full-screen apps like vim, htop and less, mouse reporting, bracketed paste.
+- 10,000 lines of scrollback, mouse selection, copy and paste, fast scrolling. It stays responsive under heavy output.
+- Shell keys such as Ctrl+R, Ctrl+W and Ctrl+F go to the shell. Only a few editor shortcuts (Ctrl+P, Ctrl+`, ...)
+  stay with Editori.
+
+**Git**
+- Change markers in the gutter for added, modified and deleted lines, updated as you type.
+- Source Control view (Ctrl+Shift+G): staged and unstaged changes, stage, unstage and discard per file or all at once,
+  and commit with Ctrl+Enter.
+- Click a change to open a read-only diff with removed and added lines, old and new line numbers, and unchanged runs
+  folded away.
+- Status colours and letters in the file tree, and the branch with ahead/behind counts in the status bar.
+- Switch or create branches from the branch picker, and pull or push with one click. Editori uses your installed
+  `git`, so your config, hooks and credential helpers apply.
+
 **Look and feel**
 - Tokyo Night colours throughout, with Material 3 Expressive rounded panels, pill tabs and chips, and springy motion.
 - Fast scrolling with smooth wheel animation.
@@ -62,7 +80,8 @@ It's built in C++ and Qt Quick, so it starts instantly and stays light.
 | CMake | 3.21+ | build system |
 | Qt | 6.5+ | Core, Gui, Quick, Quick Controls 2, Svg |
 | KSyntaxHighlighting (KF6) | 6.0+ | syntax highlighting |
-| Git | any | optional: faster, `.gitignore`-aware Go to File |
+| libvterm | 0.3+ | terminal emulation for the integrated terminal |
+| Git | 2.11+ | optional: source control, gutter markers, `.gitignore`-aware Go to File |
 
 A monospace font such as **JetBrains Mono** (preferred) or Fira Code is recommended. Editori falls back to
 your system monospace font. The UI uses **Inter** if it's installed.
@@ -70,14 +89,14 @@ your system monospace font. The UI uses **Inter** if it's installed.
 ### Arch Linux
 
 ```sh
-sudo pacman -S --needed base-devel cmake ninja qt6-base qt6-declarative qt6-svg syntax-highlighting
+sudo pacman -S --needed base-devel cmake ninja qt6-base qt6-declarative qt6-svg syntax-highlighting libvterm
 ```
 
 ### Fedora
 
 ```sh
 sudo dnf install gcc-c++ cmake ninja-build qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg-devel \
-    kf6-syntax-highlighting-devel
+    kf6-syntax-highlighting-devel libvterm-devel
 ```
 
 ### Debian / Ubuntu
@@ -86,7 +105,7 @@ Debian 13 (trixie) / Ubuntu 25.04 or newer:
 
 ```sh
 sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-declarative-dev qt6-svg-dev \
-    libkf6syntaxhighlighting-dev qml6-module-qtquick-controls qml6-module-qtquick-layouts \
+    libkf6syntaxhighlighting-dev libvterm-dev qml6-module-qtquick-controls qml6-module-qtquick-layouts \
     qml6-module-qtquick-dialogs qml6-module-qtquick-window qml6-module-qtqml-workerscript \
     qml6-module-qtquick-templates
 ```
@@ -142,7 +161,9 @@ Use `-DCMAKE_INSTALL_PREFIX=/usr` at configure time to install under `/usr` inst
 | Focus editor group 1 / 2 / 3 | Ctrl+1 / Ctrl+2 / Ctrl+3 |
 | Move tab to next / previous group | Ctrl+Alt+→ / Ctrl+Alt+← |
 | Toggle sidebar | Ctrl+B |
-| Show files / search in sidebar | Ctrl+Shift+E / Ctrl+Shift+F |
+| Show files / search / source control in sidebar | Ctrl+Shift+E / Ctrl+Shift+F / Ctrl+Shift+G |
+| Toggle terminal | Ctrl+` or Ctrl+Ö |
+| New terminal | Ctrl+Shift+` or Ctrl+Shift+Ö |
 | Quit | Ctrl+Q |
 
 ### Search
@@ -176,13 +197,31 @@ Use `-DCMAKE_INSTALL_PREFIX=/usr` at configure time to install under `/usr` inst
 
 Copy or cut with nothing selected takes the whole line, and pasting it inserts above the current line.
 
+### Source control
+
+| Action | Shortcut |
+|---|---|
+| Show source control | Ctrl+Shift+G |
+| Commit | Ctrl+Enter in the message box |
+| Switch or create a branch | click the branch in the status bar |
+
+### Terminal
+
+| Action | Shortcut |
+|---|---|
+| Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V (or right-click) |
+| Paste the primary selection | Middle-click, Shift+Insert |
+| Scroll back / forward a page | Shift+PgUp / Shift+PgDn |
+| Bypass an app's mouse mode to select | Shift+drag |
+| Zoom | Ctrl+scroll |
+
 ## Roadmap
 
 - [x] **Core editor:** text engine, highlighting, multiple cursors, file tree
 - [x] **Tabs and layout:** tabs, preview tabs, split editors, Go to File, command palette
 - [x] **Search:** find and replace in a file, project-wide search and replace with regex
-- [ ] **Integrated terminal:** bottom panel with tabs
-- [ ] **Git:** change markers in the gutter, source control panel, diff view
+- [x] **Integrated terminal:** bottom panel with tabs
+- [x] **Git:** change markers in the gutter, source control panel, diff view
 - [ ] **Language servers (LSP):** completion, diagnostics, go to definition, hover, rename, format
 - [ ] **Polish:** settings page, wallpaper-based accent colours, minimap, bracket matching, session restore
 
@@ -197,7 +236,7 @@ cd build && ctest --output-on-failure
 ```
 
 The tests cover the text engine, editing commands, incremental highlighting, tabs and groups, the fuzzy
-matcher, find/replace, project search and file I/O. `tests/manual/make_samples.sh` generates stress files: a 200k-character line, a
+matcher, find/replace, project search, the terminal and file I/O. `tests/manual/make_samples.sh` generates stress files: a 200k-character line, a
 100k-line file, a CRLF file and a binary file.
 
 ### Project layout
@@ -205,7 +244,8 @@ matcher, find/replace, project search and file I/O. `tests/manual/make_samples.s
 ```
 src/core/   text buffer, document (cursors, editing, undo), highlighter, colour scheme, find/replace
 src/app/    workspace, open files, editor groups, file tree, file index, fuzzy matcher, project search
-src/ui/     the CodeView editor surface and the SVG icon item
+src/term/   pty process, libvterm terminal session, terminal tabs
+src/ui/     the CodeView editor and TerminalView surfaces, and the SVG icon item
 qml/        the user interface (Qt Quick)
 tests/      Qt Test unit tests
 data/       desktop entry
@@ -220,4 +260,5 @@ Bug reports and pull requests are welcome. Please open an issue first for larger
 
 Editori is free software, licensed under the [GNU General Public License v3.0](LICENSE).
 
-Editori uses [Qt](https://www.qt.io/) (LGPLv3) and [KSyntaxHighlighting](https://invent.kde.org/frameworks/syntax-highlighting) (MIT).
+Editori uses [Qt](https://www.qt.io/) (LGPLv3), [KSyntaxHighlighting](https://invent.kde.org/frameworks/syntax-highlighting) (MIT)
+and [libvterm](https://www.leonerd.org.uk/code/libvterm/) (MIT).
