@@ -6,6 +6,7 @@ RowLayout {
     id: root
     property var view
     property var file
+    readonly property bool textFile: !!file && !file.isImage
     signal goToLineRequested()
     signal languageRequested()
     signal branchRequested()
@@ -62,9 +63,9 @@ RowLayout {
         tooltip: "Go to line (Ctrl+G)"
         onClicked: root.goToLineRequested()
     }
-    ClickChip { visible: !!root.file && !root.file.isDiff; text: root.file ? root.file.indentName : ""; tooltip: "Change this file's indentation"; onClicked: root.indentRequested() }
-    StatusChip { visible: !!root.file; text: "UTF-8" }
-    StatusChip { visible: !!root.file; text: root.file ? root.file.eolName : "" }
+    ClickChip { visible: root.textFile && !root.file.isDiff; text: root.file ? root.file.indentName : ""; tooltip: "Change this file's indentation"; onClicked: root.indentRequested() }
+    StatusChip { visible: root.textFile; text: "UTF-8" }
+    StatusChip { visible: root.textFile; text: root.file ? root.file.eolName : "" }
     ClickChip {   // language server
         readonly property string state_: root.server.state
         visible: state_ !== "none"
@@ -78,7 +79,7 @@ RowLayout {
         onClicked: root.lang.restart(root.file)
     }
     ClickChip {
-        visible: !!root.file
+        visible: root.textFile
         text: root.file ? root.file.languageName : ""
         textColor: Theme.magenta
         tooltip: "Change language mode"

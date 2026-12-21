@@ -102,7 +102,7 @@ void LanguageService::setEnabled(bool on)
 
 void LanguageService::attach(OpenFile *f)
 {
-    if (!m_enabled || !f || f->isDiff() || f->isUntitled() || m_root.isEmpty()) return;
+    if (!m_enabled || !f || f->isDiff() || f->isImage() || f->isUntitled() || m_root.isEmpty()) return;
     if (m_docs.contains(f)) detach(f);
     Doc d;
     d.path = f->path();

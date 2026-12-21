@@ -1,0 +1,61 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Arch Linux
+            image: archlinux:latest
+            install: >-
+              pacman -Syu --noconfirm --needed base-devel cmake ninja git dbus
+              qt6-base qt6-declarative qt6-svg syntax-highlighting libvterm ttf-dejavu
+          - name: Fedora
+            image: fedora:latest
+            install: >-
+              dnf install -y gcc-c++ cmake ninja-build git dbus-daemon qt6-qtbase-devel qt6-qtdeclarative-devel
+              qt6-qtsvg-devel kf6-syntax-highlighting-devel libvterm-devel dejavu-sans-fonts dejavu-sans-mono-fonts
+    steps:
+      - name: Install dependencies
+        run: ${{ matrix.install }}
+      # Plain git instead of actions/checkout, which can't fetch SHA-256 repositories.
+      - name: Check out
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$PWD"
+          git clone --quiet --no-checkout --filter=blob:none "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+          git cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null || git fetch --quiet origin "$GITHUB_REF"
+          git checkout --quiet --detach "$GITHUB_SHA"
+          git log --oneline -1
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        # A few tests measure time; a busy runner gets one more try, with the first failure on show.
+        run: ctest --test-dir build --output-on-failure || ctest --test-dir build --output-on-failure --rerun-failed
+      - name: Install into a staging folder
+        shell: bash
+        run: |
+          DESTDIR="$PWD/stage" cmake --install build
+          for f in usr/bin/editori usr/share/applications/editori.desktop \
+                   usr/share/icons/hicolor/scalable/apps/editori.svg; do
+            test -e "stage/$f" || { echo "missing: $f"; exit 1; }
+          done
+      # Errors in the QML only show up when the interface loads, not when compiling.
+      - name: Start it
+        shell: bash
+        run: |
+          export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software EDITORI_SCREENSHOT="$PWD/window.png"
+          timeout 60 ./build/editori "$PWD" 2>&1 | tee start.log
+          test -s window.png
+          ! grep -E "TypeError|ReferenceError|SyntaxError|is not a type|unavailable|Cannot assign|Unable to assign" start.log

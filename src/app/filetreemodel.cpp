@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <algorithm>
+#include <utility>
 
 FileTreeModel::FileTreeModel(QObject *parent) : QAbstractListModel(parent)
 {
@@ -17,6 +18,8 @@ void FileTreeModel::watch(const QString &dir)
 void FileTreeModel::setRootPath(const QString &path)
 {
     const QString clean = QDir::cleanPath(path);
+    if (m_editing) { m_editing = false; emit interrupted(); }
+    m_pending.clear();
     beginResetModel();
     if (!m_watcher.directories().isEmpty()) m_watcher.removePaths(m_watcher.directories());
     if (clean != m_root) m_expanded.clear();
@@ -81,6 +84,7 @@ QVariant FileTreeModel::data(const QModelIndex &index, int role) const
     case DepthRole: return n.depth;
     case IsDirRole: return n.isDir;
     case ExpandedRole: return n.isDir && m_expanded.contains(n.path);
+    case DraftRole: return n.draft;
     case SuffixRole: return QFileInfo(n.name).suffix().toLower();
     default: return {};
     }
@@ -89,7 +93,7 @@ QVariant FileTreeModel::data(const QModelIndex &index, int role) const
 QHash<int, QByteArray> FileTreeModel::roleNames() const
 {
     return {{NameRole, "name"}, {PathRole, "path"}, {DepthRole, "depth"},
-            {IsDirRole, "isDir"}, {ExpandedRole, "expanded"}, {SuffixRole, "suffix"}};
+            {IsDirRole, "isDir"}, {ExpandedRole, "expanded"}, {SuffixRole, "suffix"}, {DraftRole, "draft"}};
 }
 
 void FileTreeModel::toggle(int row)
@@ -153,8 +157,58 @@ int FileTreeModel::reveal(const QString &path)
     return rowOf(clean);
 }
 
+int FileTreeModel::beginDraft(const QString &dir, bool folder)
+{
+    endEdit();
+    int at = 0, depth = 0;
+    if (dir != m_root) {
+        int parent = rowOf(dir);
+        if (parent < 0) { reveal(dir + QStringLiteral("/x")); parent = rowOf(dir); }
+        if (parent < 0) return -1;
+        if (!m_expanded.contains(dir)) toggle(parent);
+        at = parent + 1;
+        depth = m_rows.at(parent).depth + 1;
+    }
+    if (!folder) while (at < m_rows.size() && m_rows.at(at).depth >= depth && (m_rows.at(at).depth > depth || m_rows.at(at).isDir)) ++at;
+    m_editing = true;
+    beginInsertRows({}, at, at);
+    m_rows.insert(at, Node{QString(), QString(), depth, folder, true});
+    endInsertRows();
+    return at;
+}
+
+void FileTreeModel::hold() { endEdit(); m_editing = true; }
+
+void FileTreeModel::endEdit()
+{
+    if (!m_editing) return;
+    m_editing = false;
+    for (int i = m_rows.size() - 1; i >= 0; --i) {
+        if (!m_rows.at(i).draft) continue;
+        beginRemoveRows({}, i, i);
+        m_rows.remove(i);
+        endRemoveRows();
+    }
+    const auto dirs = std::exchange(m_pending, {});
+    for (const QString &d : dirs) refreshDir(d);
+}
+
+void FileTreeModel::moved(const QString &from, const QString &to)
+{
+    const auto open = m_expanded;
+    for (const QString &d : open) {
+        if (d != from && !d.startsWith(from + QLatin1Char('/'))) continue;
+        m_expanded.remove(d);
+        m_watcher.removePath(d);
+        m_expanded.insert(to + d.mid(from.size()));
+    }
+    refreshDir(QFileInfo(from).path());
+    if (QFileInfo(to).path() != QFileInfo(from).path()) refreshDir(QFileInfo(to).path());
+}
+
 void FileTreeModel::refreshDir(const QString &dir)
 {
+    if (m_editing) { m_pending.insert(dir); return; }
     if (!QFileInfo::exists(dir)) {
         m_expanded.remove(dir);
         m_watcher.removePath(dir);

@@ -53,7 +53,12 @@ Rectangle {
         onActivated: { findBar.hide(); panel.focusEditor() }
     }
 
-    function focusEditor() { if (isActive && currentView && !currentView.activeFocus) currentView.forceActiveFocus() }
+    function focusEditor() {
+        if (!isActive || !group) return
+        const it = editors.itemAt(group.currentIndex)
+        const target = it ? it.view || it.picture : null
+        if (target && !target.activeFocus) target.forceActiveFocus()
+    }
 
     Connections {
         target: panel.group
@@ -119,7 +124,7 @@ Rectangle {
                     id: ed
                     required property int index
                     required property var file
-                    property alias view: code
+                    readonly property var view: file.isImage ? null : code
                     function beginRename() { renameBox.begin() }
                     anchors.fill: parent
                     visible: index === panel.group.currentIndex
@@ -127,8 +132,17 @@ Rectangle {
                         const v = Workspace.takeView(panel.groupIndex, file)
                         if (v.path !== undefined) code.restoreView(v.line || 0, v.col || 0, v.y || 0)
                     }
+                    readonly property var picture: pictureLoader.item
+                    Loader {
+                        id: pictureLoader
+                        anchors.fill: parent
+                        active: ed.file.isImage
+                        sourceComponent: ImageView { file: ed.file }
+                    }
                     CodeView {
                         id: code
+                        visible: !ed.file.isImage
+                        enabled: !ed.file.isImage && ed.index === panel.group.currentIndex   // a tab that isn't showing never takes keys
                         anchors.fill: parent
                         anchors.rightMargin: mini.visible ? mini.width + 4 : 4
                         baseFontSize: Prefs.fontSize
@@ -162,7 +176,7 @@ Rectangle {
                     }
                     MiniMap {
                         id: mini
-                        visible: Prefs.minimap && ed.width > 460
+                        visible: Prefs.minimap && ed.width > 460 && !ed.file.isImage
                         anchors { top: parent.top; bottom: parent.bottom; right: parent.right; rightMargin: 6 }
                         width: 100
                         view: code

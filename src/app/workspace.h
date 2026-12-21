@@ -15,6 +15,7 @@ class GitRepo;
 class LanguageService;
 class Prefs;
 class ColorScheme;
+class FilePicker;
 
 // The open folder, the open files and the editor groups (up to 3, side by side).
 class Workspace : public QObject {
@@ -26,6 +27,7 @@ class Workspace : public QObject {
     Q_PROPERTY(QObject *projectSearch READ projectSearch CONSTANT)
     Q_PROPERTY(QObject *terminals READ terminals CONSTANT)
     Q_PROPERTY(QObject *git READ git CONSTANT)
+    Q_PROPERTY(QObject *picker READ picker CONSTANT)
     Q_PROPERTY(QObject *lang READ lang CONSTANT)
     Q_PROPERTY(QVariantList groups READ groupsVariant NOTIFY groupsChanged)
     Q_PROPERTY(int groupCount READ groupCount NOTIFY groupsChanged)
@@ -48,6 +50,7 @@ public:
     QObject *terminals() const;
     QObject *git() const;
     QObject *lang() const;
+    QObject *picker() const;
     Prefs *prefs() const { return m_prefs; }
     ColorScheme *colorScheme() const { return m_colors; }
     LanguageService *languageService() const { return m_lang; }
@@ -94,6 +97,18 @@ public:
     Q_INVOKABLE QVariantList fuzzyFilter(const QStringList &items, const QString &query) const;
     Q_INVOKABLE void setNotice(const QString &n);
 
+    // ----- files on disk -----
+    // All of these show a notice and return false/empty when they can't, and never overwrite.
+    // `name` may contain folders ("a/b.txt"), which are created. Returns the new path.
+    Q_INVOKABLE QString createEntry(const QString &dir, const QString &name, bool folder);
+    Q_INVOKABLE QString renameEntry(const QString &path, const QString &newName);
+    Q_INVOKABLE QString moveEntry(const QString &path, const QString &toDir);
+    Q_INVOKABLE bool trashEntry(const QString &path);
+    // Open files with unsaved edits at or under a path.
+    Q_INVOKABLE int unsavedUnder(const QString &path) const;
+    Q_INVOKABLE void showInFileManager(const QString &path);
+    Q_INVOKABLE void copyText(const QString &text);
+
     // ----- sessions: which files a folder had open, and where you were in them -----
     // `views` is [[{line, col, y} per tab] per group]; `ui` is whatever the window wants back.
     Q_INVOKABLE void saveSession(const QVariantList &views, const QVariantMap &ui);
@@ -125,6 +140,12 @@ private:
     static QString toLocalPath(const QString &pathOrUrl);
 
     QString sessionFile() const;
+    QString relocate(const QString &from, const QString &to);
+    void closeEverywhere(OpenFile *f);
+    // True (with a notice) if a tab other than those under `except` still stands for this path.
+    bool heldByTab(const QString &path, const QString &except = {});
+    void diskChanged();
+    FilePicker *m_picker;
 
     Prefs *m_prefs;
     ColorScheme *m_colors;

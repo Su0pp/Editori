@@ -5,8 +5,10 @@
 #include "diffinfo.h"
 #include "diagnostics.h"
 #include "indent.h"
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImageReader>
 #include <QSaveFile>
 #include <QStringDecoder>
 
@@ -122,9 +124,38 @@ bool OpenFile::decode(const QByteArray &data, const QString &name, QString *text
     return true;
 }
 
+bool OpenFile::isImagePath(const QString &path)
+{
+    static const QSet<QByteArray> formats = [] {
+        const QList<QByteArray> all = QImageReader::supportedImageFormats();
+        QSet<QByteArray> s(all.begin(), all.end());
+        for (const char *text : {"svg", "svgz", "xpm", "xbm", "pdf"}) s.remove(text);   // text (or not a picture)
+        return s;
+    }();
+    return formats.contains(QFileInfo(path).suffix().toLower().toLatin1());
+}
+
+void OpenFile::relocate(const QString &path)
+{
+    const QString old = m_path;
+    m_path = path;
+    watch();
+    if (QFileInfo(old).suffix() != QFileInfo(path).suffix() || languageName() == QLatin1String("Plain Text")) m_hl->setDefinitionForFile(path);
+    emit identityChanged();
+}
+
 bool OpenFile::load(const QString &path, QString *error)
 {
     const QString fileName = QFileInfo(path).fileName();
+    if (isImagePath(path)) {
+        if (!QFileInfo(path).isReadable()) { *error = tr("Couldn't open %1.").arg(fileName); return false; }
+        m_isImage = true;
+        m_path = path;
+        m_doc->setReadOnly(true);
+        watch();
+        emit identityChanged();
+        return true;
+    }
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) {
         *error = tr("Couldn't open %1: %2").arg(fileName, f.errorString());
@@ -151,9 +182,11 @@ bool OpenFile::load(const QString &path, QString *error)
 
 bool OpenFile::save(QString *error)
 {
+    if (m_isImage) return true;
     if (m_path.isEmpty()) { *error = tr("This file has no name yet."); return false; }
     QByteArray data = m_doc->text().toUtf8();
     if (m_bom) data.prepend("\xEF\xBB\xBF");
+    QDir().mkpath(QFileInfo(m_path).path());   // its folder may have been deleted meanwhile
     QSaveFile f(m_path);
     if (!f.open(QIODevice::WriteOnly) || f.write(data) != data.size() || !f.commit()) {
         *error = tr("Couldn't save %1: %2").arg(name(), f.errorString());
@@ -184,6 +217,7 @@ QString OpenFile::reloadFromDisk()
     if (m_path.isEmpty()) return {};
     if (!f.exists()) return tr("%1 was deleted on disk.").arg(name());
     watch();  // an atomic replace drops the watch
+    if (m_isImage) { ++m_imageRevision; emit imageChanged(); return {}; }
     if (!f.open(QIODevice::ReadOnly)) return {};
     const QByteArray data = f.readAll();
     if (data == m_lastSaved) return {};

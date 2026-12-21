@@ -25,6 +25,8 @@ class OpenFile : public QObject {
     Q_PROPERTY(QObject *gitGutter READ gitGutterObject CONSTANT)
     Q_PROPERTY(QObject *diagnostics READ diagnosticsObject CONSTANT)
     Q_PROPERTY(bool isDiff READ isDiff NOTIFY identityChanged)
+    Q_PROPERTY(bool isImage READ isImage NOTIFY identityChanged)
+    Q_PROPERTY(int imageRevision READ imageRevision NOTIFY imageChanged)   // bumped when the picture changes on disk
     Q_PROPERTY(QObject *diffInfo READ diffInfoObject CONSTANT)
 
 public:
@@ -55,6 +57,12 @@ public:
     // Left over from another folder: not part of this one's session.
     bool isGuest() const { return m_guest; }
     void setGuest(bool g) { m_guest = g; }
+    // Pictures are shown, not edited: the document stays empty and is never written anywhere.
+    bool isImage() const { return m_isImage; }
+    int imageRevision() const { return m_imageRevision; }
+    static bool isImagePath(const QString &path);
+    // The file was renamed or moved on disk; the text and its undo history stay.
+    void relocate(const QString &path);
     bool isModified() const;
     QString languageName() const;
     QString eolName() const;
@@ -78,6 +86,7 @@ signals:
     void modifiedChanged();
     void languageChanged();
     void indentChanged();
+    void imageChanged();
     void diskNotice(const QString &notice);
     void saved();
 
@@ -99,6 +108,8 @@ private:
     bool m_bom = false;
     bool m_indentChosen = false;
     bool m_guest = false;
+    bool m_isImage = false;
+    int m_imageRevision = 0;
     QString m_indentPref;   // empty until applyIndent() is first called
     QByteArray m_lastSaved;
     QFileSystemWatcher m_watcher;

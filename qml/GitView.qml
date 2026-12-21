@@ -250,6 +250,8 @@ Item {
                 spacing: 6
                 SvgIcon { Layout.preferredWidth: 15; Layout.preferredHeight: 15; path: Icons.file; color: Theme.fileColor(row.suffix, row.name) }
                 Text {
+                    Layout.maximumWidth: row.width - 96
+                    elide: Text.ElideRight
                     text: row.name
                     color: row.status === "D" ? Theme.muted : Theme.fg
                     font.strikeout: row.status === "D"
@@ -258,38 +260,12 @@ Item {
                 }
                 Text {
                     Layout.fillWidth: true
+                    Layout.rightMargin: row.hovered ? actions.width : 0   // make room for the buttons
                     text: row.dir
                     color: Theme.comment
                     elide: Text.ElideMiddle
                     font.family: Theme.uiFont
                     font.pixelSize: 11
-                }
-                Row {
-                    id: actions
-                    // Always laid out so a click lands on the button the pointer is over;
-                    // only shown while the row is hovered.
-                    opacity: row.hovered ? 1 : 0
-                    spacing: 0
-                    IconButton {
-                        visible: !row.staged
-                        size: 24
-                        icon: Icons.undo
-                        tooltip: row.status === "U" ? "Delete file" : "Discard changes"
-                        onClicked: {
-                            const rel = row.rel   // captured now: a refresh may recreate this row while the dialog is open
-                            const untracked = row.status === "U"
-                            confirm.ask("Discard changes?",
-                                        untracked ? "Delete the untracked file " + row.name + "? This can't be undone."
-                                                  : "Discard your changes to " + row.name + "? This can't be undone.",
-                                        untracked ? "Delete file" : "Discard", () => gv.git.discard([rel]))
-                        }
-                    }
-                    IconButton {
-                        size: 24
-                        icon: row.staged ? Icons.minus : Icons.plus
-                        tooltip: row.staged ? "Unstage" : "Stage"
-                        onClicked: row.staged ? gv.git.unstage([row.rel]) : gv.git.stage([row.rel])
-                    }
                 }
                 Text {
                     Layout.preferredWidth: 14
@@ -301,6 +277,34 @@ Item {
                     font.family: "JetBrains Mono"
                     font.pixelSize: 12
                     font.weight: Font.Bold
+                }
+            }
+            Row {
+                id: actions
+                anchors { right: parent.right; rightMargin: 38; verticalCenter: parent.verticalCenter }
+                // Always laid out so a click lands on the button the pointer is over;
+                // only shown while the row is hovered.
+                opacity: row.hovered ? 1 : 0
+                spacing: 0
+                IconButton {
+                    visible: !row.staged
+                    size: 24
+                    icon: Icons.undo
+                    tooltip: row.status === "U" ? "Delete file" : "Discard changes"
+                    onClicked: {
+                        const rel = row.rel   // captured now: a refresh may recreate this row while the dialog is open
+                        const untracked = row.status === "U"
+                        confirm.ask("Discard changes?",
+                                    untracked ? "Delete the untracked file " + row.name + "? This can't be undone."
+                                              : "Discard your changes to " + row.name + "? This can't be undone.",
+                                    untracked ? "Delete file" : "Discard", () => gv.git.discard([rel]))
+                    }
+                }
+                IconButton {
+                    size: 24
+                    icon: row.staged ? Icons.minus : Icons.plus
+                    tooltip: row.staged ? "Unstage" : "Stage"
+                    onClicked: row.staged ? gv.git.unstage([row.rel]) : gv.git.stage([row.rel])
                 }
             }
         }

@@ -9,11 +9,18 @@
 Familiar VS Code-style workflow: tabs, split editors, multiple cursors, a fuzzy file finder and a command palette.
 Built in C++ and Qt Quick.
 
+[![Build](https://github.com/Su0pp/editori/actions/workflows/build.yml/badge.svg)](https://github.com/Su0pp/editori/actions/workflows/build.yml)
+
 [Features](#features) · [Install](#building-from-source) · [Shortcuts](#keyboard-shortcuts) · [License](#license)
 
 </div>
 
-<!-- Screenshots go here -->
+![Editori with the file tree, a QML file and the minimap](docs/screenshots/editor.png)
+
+| | |
+|---|---|
+| ![Source control view](docs/screenshots/git.png) | ![The same window with colours taken from the wallpaper](docs/screenshots/wallpaper-colours.png) |
+| Source control | Colours from the wallpaper |
 
 ## Features
 
@@ -33,7 +40,10 @@ Built in C++ and Qt Quick.
 - Notices outside changes to open files and reloads them when it's safe to.
 
 **Workspace**
-- Open a folder as a project, with a file tree sidebar.
+- Open a folder as a project, with a file tree sidebar: create, rename, move by dragging, and delete to the Trash.
+  Open tabs follow a renamed file, unsaved edits included.
+- Shows pictures in a tab, with zoom and pan.
+- Uses your desktop's own [file picker](#file-picker).
 - Tabs, including VS Code-style *preview* tabs (single-click to peek, edit or double-click to keep), drag to reorder.
 - Up to three side-by-side editor groups. The same file can be open in two groups, and each keeps its own cursor.
 - **Go to file** (Ctrl+P): fuzzy search across the whole project that respects `.gitignore`, highlights the
@@ -92,10 +102,12 @@ Built in C++ and Qt Quick.
 |---|---|---|
 | C++ compiler | GCC 10+ or Clang 12+ | C++17 |
 | CMake | 3.21+ | build system |
-| Qt | 6.5+ | Core, Gui, Quick, Quick Controls 2, Svg |
+| Qt | 6.5+ | Core, Gui, Quick, Quick Controls 2, Svg, D-Bus |
 | KSyntaxHighlighting (KF6) | 6.0+ | syntax highlighting |
 | libvterm | 0.3+ | terminal emulation for the integrated terminal |
 | Git | 2.11+ | optional: source control, gutter markers, `.gitignore`-aware Go to File |
+| Qt Image Formats, KImageFormats | any | optional: WebP, AVIF and more in picture tabs |
+| xdg-desktop-portal | any | optional: your desktop's own [file picker](#file-picker) |
 
 A monospace font such as **JetBrains Mono** (preferred) or Fira Code is recommended. Editori falls back to
 your system monospace font. The UI uses **Inter** if it's installed.
@@ -177,6 +189,12 @@ Use `-DCMAKE_INSTALL_PREFIX=/usr` at configure time to install under `/usr` inst
 | `EDITORI_TESTS` | `ON` | Build the Qt Test unit tests |
 | `CMAKE_BUILD_TYPE` | none | Use `Release` for daily use, `Debug` for development |
 
+## File picker
+
+Open and Save dialogs go through xdg-desktop-portal, so you get whichever picker your desktop is set up to use. To use
+[Kansio](https://github.com/Su0pp/Kansio), follow the *File picker* section of its README. Without a portal, Editori
+shows Qt's own dialog.
+
 ## Wallpaper colours
 
 With **Colours: Wallpaper** (the default), Editori takes one colour from your wallpaper and turns the Tokyo Night
@@ -199,7 +217,7 @@ Editori by writing the first file. Video wallpapers need `ffmpeg`.
 | Command palette | Ctrl+Shift+P, F1 |
 | Go to line | Ctrl+G (or type `:12:4` in Ctrl+P) |
 | New file | Ctrl+N |
-| Open folder | Ctrl+O |
+| Open folder / open file | Ctrl+O / Ctrl+Alt+O |
 | Save / Save as / Save all | Ctrl+S / Ctrl+Shift+S / Ctrl+Alt+S |
 | Close tab | Ctrl+W, middle-click |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+PgDn / Ctrl+PgUp |
@@ -294,7 +312,7 @@ matcher, find/replace, project search, the terminal and file I/O. `tests/manual/
 ```
 src/core/   text buffer, document (cursors, editing, undo), highlighter, colour scheme, find/replace
 src/app/    workspace, open files, editor groups, file tree, file index, fuzzy matcher, project search, git,
-            language service
+            language service, system file picker
 src/lsp/    language server process, protocol parsing, table of known servers
 src/term/   pty process, libvterm terminal session, terminal tabs
 src/ui/     the CodeView editor and TerminalView surfaces, and the SVG icon item

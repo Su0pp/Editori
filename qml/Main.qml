@@ -28,25 +28,26 @@ ApplicationWindow {
 
     function focusActive() {
         if (settings.open) settings.forceActiveFocus()
-        else if (activePanel) activePanel.focusEditor()
+        else if (activePanel && !sidebar.typing) activePanel.focusEditor()
     }
 
+    property var afterPalette: null   // for commands that need the keyboard: run once the palette has let go of it
     // ----- file actions -----
     property var pendingAfterSave: null   // function to run after a Save As completes
     property var saveAsTarget: null
 
     function save(file, then) {
-        if (!file || file.isDiff) return
+        if (!file || file.isDiff || file.isImage) return
         if (file.isUntitled) { saveAs(file, then); return }
         if (!then) { Workspace.saveFormatted(file); return }
         if (Workspace.saveFile(file)) then()
     }
     function saveAs(file, then) {
-        if (!file || file.isDiff) return
+        if (!file || file.isDiff || file.isImage) return
         saveAsTarget = file
         pendingAfterSave = then || null
-        saveDialog.currentFile = file.isUntitled ? "" : "file://" + file.path
-        saveDialog.open()
+        const p = file.isUntitled ? "" : file.path
+        Workspace.picker.open("save", "Save as", p !== "" ? p.substring(0, p.lastIndexOf("/")) : Workspace.rootPath, file.name)
     }
     function closeTab(g, i) {
         if (!Workspace.tabNeedsPrompt(g, i)) { Workspace.closeTab(g, i); Qt.callLater(focusActive); return }
@@ -206,7 +207,9 @@ ApplicationWindow {
         { title: "Git: Push", keys: "", run: () => Workspace.git.push() },
         { title: "Git: Refresh", keys: "", run: () => Workspace.git.refresh() },
         { title: "File: New File", keys: "Ctrl+N", run: () => Workspace.newFile() },
-        { title: "File: Open Folder…", keys: "Ctrl+O", run: () => folderDialog.open() },
+        { title: "File: Open Folder…", keys: "Ctrl+O", run: () => pickFolder() },
+        { title: "File: Open File…", keys: "Ctrl+Alt+O", run: () => pickFile() },
+        { title: "File: New Folder", keys: "", run: () => win.afterPalette = () => { win.sidebarShown = true; sidebar.showFiles(); sidebar.startNew(sidebar.targetDir(), true) } },
         { title: "File: Save", keys: "Ctrl+S", run: () => save(Workspace.currentFile) },
         { title: "File: Save As…", keys: "Ctrl+Shift+S", run: () => saveAs(Workspace.currentFile) },
         { title: "File: Save All", keys: "Ctrl+Alt+S", run: () => Workspace.saveAll() },
@@ -259,7 +262,8 @@ ApplicationWindow {
     Shortcut { enabled: !settings.open; sequence: "Ctrl+Shift+P"; onActivated: quickOpen.openWith(">") }
     Shortcut { enabled: !settings.open; sequence: "F1"; onActivated: quickOpen.openWith(">") }
     Shortcut { enabled: !settings.open; sequence: "Ctrl+G"; onActivated: quickOpen.openWith(":") }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+O"; onActivated: folderDialog.open() }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+O"; onActivated: pickFolder() }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+Alt+O"; onActivated: pickFile() }
     Shortcut { sequence: "Ctrl+,"; onActivated: settings.open ? settings.hide() : settings.show() }
     Shortcut { enabled: !settings.open; sequences: ["Ctrl+Shift+\\", "Ctrl+|"]; onActivated: editorAction("jumpToBracket") }
     Shortcut { enabled: !settings.open; sequence: "F12"; onActivated: Workspace.lang.goToDefinition(Workspace.currentFile) }
@@ -305,6 +309,38 @@ ApplicationWindow {
         function onSessionRestored() { win.applySessionUi() }
     }
 
+    // The system's picker answers here; Qt's own dialogs below are for systems without one.
+    function pickFolder() { Workspace.picker.open("folder", "Open folder", Workspace.rootPath) }
+    function pickFile() { Workspace.picker.open("file", "Open file", Workspace.rootPath) }
+    function finishSaveAs(path) {
+        const target = saveAsTarget, then = pendingAfterSave
+        saveAsTarget = null
+        pendingAfterSave = null
+        if (path !== "" && target && Workspace.saveFileAs(target, path) && then) then()
+    }
+    Connections {
+        target: Workspace.picker
+        function onPicked(kind, path) {
+            if (kind === "folder") win.openFolder(path)
+            else if (kind === "file") Workspace.openFile(path, false)
+            else win.finishSaveAs(path)
+        }
+        function onCancelled(kind) { if (kind === "save") win.finishSaveAs("") }
+        function onUnavailable(kind) {
+            if (kind === "folder") folderDialog.open()
+            else if (kind === "file") openDialog.open()
+            else {
+                saveDialog.currentFile = win.saveAsTarget && !win.saveAsTarget.isUntitled ? "file://" + win.saveAsTarget.path : ""
+                saveDialog.open()
+            }
+        }
+    }
+    FileDialog {
+        id: openDialog
+        title: "Open file"
+        currentFolder: Workspace.rootPath !== "" ? "file://" + Workspace.rootPath : ""
+        onAccepted: Workspace.openFile(selectedFile.toString(), false)
+    }
     FolderDialog {
         id: folderDialog
         title: "Open folder"
@@ -315,13 +351,8 @@ ApplicationWindow {
         title: "Save as"
         fileMode: FileDialog.SaveFile
         currentFolder: Workspace.rootPath !== "" ? "file://" + Workspace.rootPath : ""
-        onAccepted: {
-            if (win.saveAsTarget && Workspace.saveFileAs(win.saveAsTarget, selectedFile.toString()) && win.pendingAfterSave)
-                win.pendingAfterSave()
-            win.pendingAfterSave = null
-            win.saveAsTarget = null
-        }
-        onRejected: { win.pendingAfterSave = null; win.saveAsTarget = null }
+        onAccepted: win.finishSaveAs(selectedFile.toString())
+        onRejected: win.finishSaveAs("")
     }
 
     UnsavedDialog {
@@ -341,7 +372,11 @@ ApplicationWindow {
         onBranchChosen: (name, create) => { if (create) Workspace.git.createBranch(name); else Workspace.git.checkout(name) }
         onPlaceChosen: (p) => win.jumpTo(p.path, p.line, p.col, p.severity > 0 ? 0 : p.length)
         onLanguageChosen: (name) => { if (Workspace.currentFile) Workspace.currentFile.setLanguage(name); Qt.callLater(win.focusActive) }
-        onClosed: Qt.callLater(win.focusActive)
+        onClosed: {
+            const f = win.afterPalette
+            win.afterPalette = null
+            Qt.callLater(f || win.focusActive)
+        }
     }
 
     Item {
@@ -361,7 +396,8 @@ ApplicationWindow {
             onOpenMatch: (path, line, col, length) => win.openAt(path, line, col, length)
             onOpenDiff: (path, staged) => Workspace.openDiff(path, staged)
             onBranchPickerRequested: quickOpen.openBranches()
-            onOpenFolderRequested: folderDialog.open()
+            onOpenFolderRequested: win.pickFolder()
+            onOpenTerminalAt: (dir) => { win.terminalShown = true; Workspace.terminals.newTerminal(dir); Qt.callLater(terminalPanel.focusTerminal) }
         }
         MouseArea {
             id: resizeHandle

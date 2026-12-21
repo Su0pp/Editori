@@ -8,6 +8,7 @@
 #include "terminallist.h"
 #include "gitrepo.h"
 #include "prefs.h"
+#include "filepicker.h"
 #include "colorscheme.h"
 #include "shellstate.h"
 #include "languageservice.h"
@@ -19,7 +20,10 @@
 #include <KSyntaxHighlighting/Definition>
 #include <KSyntaxHighlighting/Repository>
 #include <QCryptographicHash>
+#include <QClipboard>
+#include <QDesktopServices>
 #include <QDir>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -30,7 +34,7 @@
 #include <QUrl>
 
 Workspace::Workspace(QObject *parent)
-    : QObject(parent), m_prefs(new Prefs(this)), m_colors(new ColorScheme(this)), m_tree(new FileTreeModel(this)), m_index(new FileIndex(this)),
+    : QObject(parent), m_picker(new FilePicker(this)), m_prefs(new Prefs(this)), m_colors(new ColorScheme(this)), m_tree(new FileTreeModel(this)), m_index(new FileIndex(this)),
       m_search(new ProjectSearch(this)), m_terminals(new TerminalList(this)), m_git(new GitRepo(this)),
       m_lang(new LanguageService([this] { return m_files; }, this)),
       m_groupModel(new GroupListModel(&m_groups, this))
@@ -92,10 +96,11 @@ QObject *Workspace::projectSearch() const { return m_search; }
 QObject *Workspace::terminals() const { return m_terminals; }
 QObject *Workspace::git() const { return m_git; }
 QObject *Workspace::lang() const { return m_lang; }
+QObject *Workspace::picker() const { return m_picker; }
 
 void Workspace::updateGutter(OpenFile *f)
 {
-    const QString rel = f->isUntitled() ? QString() : m_git->relativePath(f->path());
+    const QString rel = f->isUntitled() || f->isImage() ? QString() : m_git->relativePath(f->path());
     if (rel.isEmpty() || !m_git->isRepo() || m_git->fileStatus(rel) == QLatin1String("U")) {
         f->gutter()->setBase(QString(), false);
         return;
@@ -110,6 +115,11 @@ bool Workspace::openDiff(const QString &pathOrUrl, bool staged)
 {
     const QString path = toLocalPath(pathOrUrl);
     if (!m_git->isRepo() || m_git->relativePath(path).isEmpty()) return false;
+    if (OpenFile::isImagePath(path)) {   // no line diff for pictures: just show it
+        if (QFileInfo::exists(path)) openFile(path, true);
+        else setNotice(tr("%1 was deleted.").arg(QFileInfo(path).fileName()));
+        return true;
+    }
     OpenFile *f = nullptr;
     for (OpenFile *o : m_files) if (o->isDiff() && o->diffSource() == path && o->diffStaged() == staged) f = o;
     EditorGroup *g = activeGroup();
@@ -254,6 +264,149 @@ void Workspace::openFromCommandLine(const QString &arg)
     m_sessionActive = false;
     openFile(path);
 }
+
+// ---------- files on disk ----------
+
+void Workspace::diskChanged()
+{
+    m_index->refresh();
+    m_git->refresh();
+    m_lang->checkFiles();
+}
+
+static QString badName(const QString &name)
+{
+    if (name.trimmed().isEmpty()) return Workspace::tr("A name is needed.");
+    if (name == QLatin1String(".") || name == QLatin1String("..") || name.contains(QChar(0))) return Workspace::tr("“%1” can't be used as a name.").arg(name);
+    if (name.toUtf8().size() > 255) return Workspace::tr("That name is too long.");
+    return {};
+}
+
+bool Workspace::heldByTab(const QString &path, const QString &except)
+{
+    // Happens when a file was deleted while its tab had unsaved edits. Two tabs for one path
+    // would overwrite each other.
+    for (OpenFile *f : std::as_const(m_files)) {
+        const QString p = f->path();
+        if (f->isDiff() || (p != path && !p.startsWith(path + QLatin1Char('/')))) continue;
+        if (!except.isEmpty() && (p == except || p.startsWith(except + QLatin1Char('/')))) continue;
+        setNotice(tr("%1 is still open in a tab, though it's gone from disk. Save or close that tab first.").arg(f->name()));
+        return true;
+    }
+    return false;
+}
+
+QString Workspace::createEntry(const QString &dir, const QString &wanted, bool folder)
+{
+    QStringList parts = wanted.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    if (parts.isEmpty()) parts << QString();
+    for (const QString &p : std::as_const(parts)) {
+        const QString bad = badName(p);
+        if (!bad.isEmpty()) { setNotice(bad); return {}; }
+    }
+    const QString path = dir + QLatin1Char('/') + parts.join(QLatin1Char('/'));
+    if (QFileInfo::exists(path) || QFileInfo(path).isSymLink()) { setNotice(tr("%1 already exists.").arg(parts.last())); return {}; }
+    if (heldByTab(path)) return {};
+    const QString parent = QFileInfo(path).path();
+    bool ok = QDir().mkpath(folder ? path : parent);
+    if (ok && !folder) {
+        QFile f(path);
+        ok = f.open(QIODevice::WriteOnly | QIODevice::NewOnly);
+    }
+    if (!ok) { setNotice(tr("Couldn't create %1.").arg(parts.last())); return {}; }
+    m_tree->refresh(dir);
+    diskChanged();
+    return path;
+}
+
+QString Workspace::renameEntry(const QString &path, const QString &newName)
+{
+    const QFileInfo fi(path);
+    if (newName == fi.fileName()) return path;
+    QString bad = badName(newName);
+    if (bad.isEmpty() && newName.contains(QLatin1Char('/'))) bad = tr("A name can't contain a slash. Drag the file to move it.");
+    if (!bad.isEmpty()) { setNotice(bad); return {}; }
+    return relocate(path, fi.path() + QLatin1Char('/') + newName);
+}
+
+QString Workspace::moveEntry(const QString &path, const QString &toDir)
+{
+    const QFileInfo fi(path);
+    if (fi.path() == toDir) return path;
+    if (toDir == path || toDir.startsWith(path + QLatin1Char('/'))) { setNotice(tr("A folder can't be moved into itself.")); return {}; }
+    if (!QFileInfo(toDir).isDir()) return {};
+    return relocate(path, toDir + QLatin1Char('/') + fi.fileName());
+}
+
+QString Workspace::relocate(const QString &from, const QString &to)
+{
+    const QFileInfo target(to), source(from);
+    // On a file system that ignores case, "a.txt" to "A.txt" finds itself.
+    const bool sameFile = from.compare(to, Qt::CaseInsensitive) == 0 && target.exists() && target.canonicalFilePath() == source.canonicalFilePath() && !source.isSymLink();
+    if ((target.exists() || target.isSymLink()) && !sameFile) { setNotice(tr("%1 already exists there.").arg(target.fileName())); return {}; }
+    if (heldByTab(to, from)) return {};
+    if (!QDir().rename(from, to)) {
+        setNotice(tr("Couldn't move %1. It may be on another drive or write-protected.").arg(source.fileName()));
+        return {};
+    }
+    const QString under = from + QLatin1Char('/');
+    const auto files = m_files;
+    for (OpenFile *f : files) {
+        const QString p = f->isDiff() ? f->diffSource() : f->path();
+        if (p != from && !p.startsWith(under)) continue;
+        const QString now = to + p.mid(from.size());
+        // A diff of the old name is meaningless, and a picture can't turn into text in place.
+        if (f->isDiff() || (f->isImage() != OpenFile::isImagePath(now) && !f->isModified())) { closeEverywhere(f); continue; }
+        m_lang->detach(f);
+        f->relocate(now);
+        m_lang->attach(f);
+        updateGutter(f);
+    }
+    m_tree->moved(from, to);
+    diskChanged();
+    emit activeChanged();
+    return to;
+}
+
+void Workspace::closeEverywhere(OpenFile *f)
+{
+    for (int g = m_groups.size() - 1; g >= 0; --g) {
+        const int i = m_groups.at(g)->indexOf(f);
+        if (i >= 0) closeTab(g, i);
+    }
+}
+
+int Workspace::unsavedUnder(const QString &path) const
+{
+    int n = 0;
+    for (OpenFile *f : m_files) n += f->isModified() && (f->path() == path || f->path().startsWith(path + QLatin1Char('/')));
+    return n;
+}
+
+bool Workspace::trashEntry(const QString &path)
+{
+    const QString name = QFileInfo(path).fileName();
+    if (path == rootPath() || !path.startsWith(rootPath() + QLatin1Char('/'))) return false;
+    QFile f(path);
+    if (!f.moveToTrash()) { setNotice(tr("Couldn't move %1 to the Trash, so it's still there.").arg(name)); return false; }
+    const auto files = m_files;
+    for (OpenFile *o : files) {   // unsaved edits stay open: saving brings the file back
+        const QString p = o->isDiff() ? o->diffSource() : o->path();
+        if ((p == path || p.startsWith(path + QLatin1Char('/'))) && !o->isModified()) closeEverywhere(o);
+    }
+    m_tree->refresh(QFileInfo(path).path());
+    diskChanged();
+    return true;
+}
+
+void Workspace::showInFileManager(const QString &path)
+{
+    // Opening the folder goes to the default file manager.
+    const QFileInfo fi(path);
+    QDesktopServices::openUrl(QUrl::fromLocalFile(fi.isDir() ? path : fi.path()));
+}
+
+void Workspace::copyText(const QString &text) { QGuiApplication::clipboard()->setText(text); }
 
 // ---------- sessions ----------
 
@@ -579,7 +732,7 @@ bool Workspace::saveFile(QObject *obj)
 void Workspace::saveFormatted(QObject *obj)
 {
     auto *f = qobject_cast<OpenFile *>(obj);
-    if (!f || f->isUntitled() || f->isDiff()) return;
+    if (!f || f->isUntitled() || f->isDiff() || f->isImage()) return;
     if (!m_prefs->formatOnSave()) { saveFile(f); return; }
     QPointer<OpenFile> file(f);
     m_lang->formatThen(f, [this, file] { if (file && m_files.contains(file)) saveFile(file); });
@@ -588,7 +741,7 @@ void Workspace::saveFormatted(QObject *obj)
 bool Workspace::saveFileAs(QObject *obj, const QString &pathOrUrl)
 {
     auto *f = qobject_cast<OpenFile *>(obj);
-    if (!f) return false;
+    if (!f || f->isImage() || f->isDiff()) return false;
     const QString path = toLocalPath(pathOrUrl);
     for (OpenFile *other : m_files) {
         if (other != f && other->path() == path) {
