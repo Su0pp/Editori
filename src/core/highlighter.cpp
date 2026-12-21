@@ -9,6 +9,12 @@ using namespace KSyntaxHighlighting;
 
 Highlighter::Highlighter(Document *doc, QObject *parent) : QObject(parent), m_doc(doc)
 {
+    m_slice.setInterval(0);
+    connect(&m_slice, &QTimer::timeout, this, [this] {
+        const bool done = advance(m_wanted, 8);
+        if (done) { m_slice.stop(); m_wanted = -1; }
+        if (done || m_reported.elapsed() > 120) { m_reported.restart(); emit progressed(); }
+    });
     setTheme(repository().defaultTheme(Repository::DarkTheme));
     connect(doc, &Document::reset, this, &Highlighter::resetAll);
     connect(doc, &Document::linesReplaced, this, &Highlighter::onLinesReplaced);
@@ -73,26 +79,48 @@ void Highlighter::onLinesReplaced(int from, int removed, int inserted)
     m_valid = qMin(m_valid, from);
 }
 
+void Highlighter::step()
+{
+    const int i = m_valid;
+    const State prev = i == 0 ? State() : m_states.at(i - 1);
+    if (!m_dirty.at(i) && m_startStates.at(i) == prev) { ++m_valid; return; }
+    QVector<QTextLayout::FormatRange> fr;
+    m_current = &fr;
+    const QString &text = m_doc->line(i);
+    const State end = highlightLine(QStringView(text).left(kMaxHighlightChars), prev);
+    m_current = nullptr;
+    ++m_counter;
+    m_formats[i] = fr;
+    m_startStates[i] = prev;
+    m_states[i] = end;
+    m_dirty[i] = false;
+    ++m_valid;
+}
+
 void Highlighter::ensure(int line)
 {
     if (!definition().isValid()) return;
     line = qMin(line, int(m_states.size()) - 1);
-    while (m_valid <= line) {
-        const int i = m_valid;
-        const State prev = i == 0 ? State() : m_states.at(i - 1);
-        if (!m_dirty.at(i) && m_startStates.at(i) == prev) { ++m_valid; continue; }
-        QVector<QTextLayout::FormatRange> fr;
-        m_current = &fr;
-        const QString &text = m_doc->line(i);
-        const State end = highlightLine(QStringView(text).left(kMaxHighlightChars), prev);
-        m_current = nullptr;
-        ++m_counter;
-        m_formats[i] = fr;
-        m_startStates[i] = prev;
-        m_states[i] = end;
-        m_dirty[i] = false;
-        ++m_valid;
-    }
+    while (m_valid <= line) step();
+}
+
+bool Highlighter::advance(int line, int ms)
+{
+    if (ready(line)) return true;
+    line = qMin(line, int(m_states.size()) - 1);
+    QElapsedTimer t;
+    t.start();
+    while (m_valid <= line && t.elapsed() < ms) step();
+    return m_valid > line;
+}
+
+void Highlighter::want(int line)
+{
+    if (ready(line)) return;
+    m_wanted = qMax(m_wanted, line);
+    if (m_slice.isActive()) return;
+    m_reported.start();
+    m_slice.start();
 }
 
 const QVector<QTextLayout::FormatRange> &Highlighter::formats(int line)

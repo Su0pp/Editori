@@ -224,27 +224,6 @@ QVector<Edit> refined(const TextBuffer &buf, const QVector<Edit> &edits)
     return out;
 }
 
-QPair<int, bool> detectIndent(const QStringList &lines)
-{
-    int tabs = 0, spaces = 0, previous = 0;
-    int steps[9] = {};
-    for (int i = 0; i < lines.size() && i < 5000; ++i) {
-        const QString &l = lines.at(i);
-        int ws = 0;
-        while (ws < l.size() && l.at(ws) == QLatin1Char(' ')) ++ws;
-        if (ws == l.size()) continue;
-        if (l.at(0) == QLatin1Char('\t')) { ++tabs; continue; }
-        if (ws > 0) ++spaces;
-        const int step = qAbs(ws - previous);
-        if (step >= 2 && step <= 8) ++steps[step];
-        previous = ws;
-    }
-    if (tabs > spaces) return {4, false};
-    int best = 4;
-    for (int i : {2, 3, 4, 8}) if (steps[i] > steps[best]) best = i;
-    return {best, true};
-}
-
 bool applyEdits(Document *doc, QVector<Edit> edits)
 {
     if (!doc || doc->isReadOnly() || !normalizeEdits(doc->buffer(), edits)) return false;

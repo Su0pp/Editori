@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include "tokyotheme.h"
 #include "document.h"
 #include "editorgroup.h"
 #include "fileindex.h"
@@ -6,6 +7,9 @@
 #include "projectsearch.h"
 #include "terminallist.h"
 #include "gitrepo.h"
+#include "prefs.h"
+#include "colorscheme.h"
+#include "shellstate.h"
 #include "languageservice.h"
 #include "gitgutter.h"
 #include "diffinfo.h"
@@ -14,18 +18,37 @@
 #include "openfile.h"
 #include <KSyntaxHighlighting/Definition>
 #include <KSyntaxHighlighting/Repository>
+#include <QCryptographicHash>
 #include <QDir>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
 #include <QFile>
 #include <QFileInfo>
 #include <QSettings>
 #include <QUrl>
 
 Workspace::Workspace(QObject *parent)
-    : QObject(parent), m_tree(new FileTreeModel(this)), m_index(new FileIndex(this)),
+    : QObject(parent), m_prefs(new Prefs(this)), m_colors(new ColorScheme(this)), m_tree(new FileTreeModel(this)), m_index(new FileIndex(this)),
       m_search(new ProjectSearch(this)), m_terminals(new TerminalList(this)), m_git(new GitRepo(this)),
       m_lang(new LanguageService([this] { return m_files; }, this)),
       m_groupModel(new GroupListModel(&m_groups, this))
 {
+    connect(m_colors, &ColorScheme::colorsChanged, this, [this] {
+        const QVariantMap c = m_colors->colors();
+        TokyoTheme::setColors(c);
+        QVector<QColor> term;
+        for (int i = 0; i < 16; ++i) term << c.value(QStringLiteral("term%1").arg(i)).value<QColor>();
+        term << c.value(QStringLiteral("text")).value<QColor>() << c.value(QStringLiteral("bg")).value<QColor>();
+        m_terminals->setColors(term);
+    });
+    connect(m_prefs, &Prefs::indentChanged, this, [this] { for (OpenFile *f : m_files) if (!f->isDiff()) f->applyIndent(m_prefs->indent()); });
+    connect(m_prefs, &Prefs::autoCloseChanged, this, [this] { for (OpenFile *f : m_files) f->doc()->setAutoClosing(m_prefs->autoClose()); });
+    connect(m_prefs, &Prefs::languageServersChanged, this, [this] { m_lang->setEnabled(m_prefs->languageServers()); });
+    connect(m_prefs, &Prefs::terminalShellChanged, this, [this] { m_terminals->setShell(m_prefs->terminalShell()); });
+    m_lang->setEnabled(m_prefs->languageServers());
+    m_terminals->setShell(m_prefs->terminalShell());
     connect(this, &Workspace::activeChanged, this, [this] { m_lang->setActiveFile(currentFile()); });
     connect(m_lang, &LanguageService::notice, this, &Workspace::setNotice);
     m_search->setOpenFiles([this] { return m_files; });
@@ -155,7 +178,7 @@ QVariantList Workspace::fuzzyFilter(const QStringList &items, const QString &que
         QString html;
         for (int i = 0; i < t.size(); ++i) {
             const QString ch = QString(t.at(i)).toHtmlEscaped();
-            html += h.pos.contains(i) ? QStringLiteral("<font color=\"#7aa2f7\"><b>") + ch + QStringLiteral("</b></font>") : ch;
+            html += h.pos.contains(i) ? TokyoTheme::accentTag() + ch + QStringLiteral("</b></font>") : ch;
         }
         out << QVariantMap{{QStringLiteral("index"), h.index}, {QStringLiteral("html"), html}};
     }
@@ -211,6 +234,7 @@ void Workspace::openFolder(const QString &pathOrUrl)
     const QString path = toLocalPath(pathOrUrl);
     if (!QFileInfo(path).isDir()) { setNotice(tr("Couldn't open folder %1").arg(path)); return; }
     m_tree->setRootPath(path);
+    m_sessionActive = true;
     QSettings().setValue(QStringLiteral("lastFolder"), path);
 }
 
@@ -227,7 +251,115 @@ void Workspace::openFromCommandLine(const QString &arg)
     if (fi.isDir()) { openFolder(path); return; }
     if (rootPath().isEmpty() || !path.startsWith(rootPath() + QLatin1Char('/')))
         openFolder(fi.absolutePath());
+    m_sessionActive = false;
     openFile(path);
+}
+
+// ---------- sessions ----------
+
+QString Workspace::sessionFile() const
+{
+    if (rootPath().isEmpty()) return {};
+    const QByteArray id = QCryptographicHash::hash(rootPath().toUtf8(), QCryptographicHash::Sha1).toHex().left(16);
+    return ShellState::root() + QStringLiteral("/editori/sessions/") + QString::fromLatin1(id) + QStringLiteral(".json");
+}
+
+void Workspace::saveSession(const QVariantList &views, const QVariantMap &ui)
+{
+    m_views.clear();   // every restored tab has had its chance to ask by now
+    if (rootPath().isEmpty() || !m_sessionActive || !m_prefs->restoreSession()) return;
+    QJsonArray groups;
+    for (int gi = 0; gi < m_groups.size(); ++gi) {
+        EditorGroup *g = m_groups.at(gi);
+        const QVariantList at = views.value(gi).toList();
+        QJsonArray tabs;
+        int current = 0;
+        for (int i = 0; i < g->count(); ++i) {
+            OpenFile *f = g->fileAt(i);
+            if (f->isUntitled() || f->isDiff() || f->isGuest()) continue;
+            if (i <= g->currentIndex()) current = tabs.size();
+            QJsonObject t = QJsonObject::fromVariantMap(at.value(i).toMap());
+            t.insert(QStringLiteral("path"), f->path());
+            if (g->isPreview(i)) t.insert(QStringLiteral("preview"), true);
+            tabs.append(t);
+        }
+        groups.append(QJsonObject{{QStringLiteral("tabs"), tabs}, {QStringLiteral("current"), current}});
+    }
+    const QJsonObject o{{QStringLiteral("folder"), rootPath()}, {QStringLiteral("groups"), groups},
+                        {QStringLiteral("active"), m_active}, {QStringLiteral("ui"), QJsonObject::fromVariantMap(ui)}};
+    const QByteArray data = QJsonDocument(o).toJson(QJsonDocument::Compact);
+    if (data == m_lastSession) return;
+    const QString path = sessionFile();
+    QDir().mkpath(QFileInfo(path).path());
+    QSaveFile f(path);   // losing a session isn't worth a message
+    if (f.open(QIODevice::WriteOnly) && f.write(data) == data.size() && f.commit()) m_lastSession = data;
+}
+
+bool Workspace::restoreSession()
+{
+    m_views.clear();
+    m_sessionUi.clear();
+    QFile f(sessionFile());
+    if (!m_prefs->restoreSession() || rootPath().isEmpty() || !f.open(QIODevice::ReadOnly)) return false;
+    const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+    const QJsonArray groups = o.value(QStringLiteral("groups")).toArray();
+    m_sessionUi = o.value(QStringLiteral("ui")).toObject().toVariantMap();
+    QStringList paths;
+    int gi = -1, active = 0;
+    for (int i = 0; i < groups.size() && gi + 1 < kMaxGroups; ++i) {
+        QJsonArray tabs;
+        int current = 0;
+        const QJsonArray all = groups.at(i)[QStringLiteral("tabs")].toArray();
+        for (int t = 0; t < all.size(); ++t) {   // files that are gone are skipped quietly
+            if (!QFileInfo(all.at(t)[QStringLiteral("path")].toString()).isFile()) continue;
+            if (t <= groups.at(i)[QStringLiteral("current")].toInt()) current = tabs.size();
+            tabs.append(all.at(t));
+        }
+        if (tabs.isEmpty()) continue;
+        ++gi;
+        if (i == o.value(QStringLiteral("active")).toInt()) active = gi;
+        if (gi >= m_groups.size()) createGroup(gi);
+        const QString currentPath = tabs.at(current)[QStringLiteral("path")].toString();
+        for (const QJsonValue &t : tabs) {
+            const QString path = t[QStringLiteral("path")].toString();
+            m_views.insert(QString::number(gi) + QLatin1Char('|') + path, t.toObject().toVariantMap());
+            openFile(path, t[QStringLiteral("preview")].toBool(), gi);
+        }
+        for (int t = 0; t < m_groups.at(gi)->count(); ++t)
+            if (m_groups.at(gi)->fileAt(t)->path() == currentPath) m_groups.at(gi)->setCurrentIndex(t);
+    }
+    for (int i = m_groups.size() - 1; i > 0; --i) if (m_groups.at(i)->count() == 0) dropGroup(i);
+    clearNotice();
+    m_active = qBound(0, active, int(m_groups.size()) - 1);
+    emit activeChanged();
+    emit sessionRestored();
+    return gi >= 0;
+}
+
+QVariantMap Workspace::takeView(int group, QObject *file)
+{
+    auto *f = qobject_cast<OpenFile *>(file);
+    return f ? m_views.take(QString::number(group) + QLatin1Char('|') + f->path()) : QVariantMap();
+}
+
+void Workspace::switchFolder(const QString &pathOrUrl)
+{
+    const QString path = toLocalPath(pathOrUrl);
+    if (!QFileInfo(path).isDir()) { openFolder(path); return; }   // shows why not
+    if (path == rootPath()) return;
+    if (m_prefs->restoreSession()) {
+        for (int g = m_groups.size() - 1; g >= 0; --g)
+            for (int i = m_groups.at(g)->count() - 1; i >= 0; --i)
+                if (!m_groups.at(g)->fileAt(i)->isModified()) {
+                    const bool last = m_groups.at(g)->count() == 1;
+                    closeTab(g, i);
+                    if (last) break;   // closing it may have removed the group
+                }
+    }
+    openFolder(path);
+    for (OpenFile *f : std::as_const(m_files)) f->setGuest(!f->path().startsWith(path + QLatin1Char('/')));
+    m_lastSession.clear();
+    restoreSession();
 }
 
 // ---------- groups ----------
@@ -327,6 +459,8 @@ OpenFile *Workspace::fileForPath(const QString &path, QString *error)
             if (i >= 0) g->setPreview(i, false);
         }
     });
+    f->applyIndent(m_prefs->indent());
+    f->doc()->setAutoClosing(m_prefs->autoClose());
     m_files.append(f);
     m_lang->attach(f);
     return f;
@@ -383,6 +517,8 @@ void Workspace::newFile()
     auto *f = new OpenFile(this);
     f->setUntitledName(QStringLiteral("Untitled-%1").arg(nextUntitledNumber()));
     connect(f, &OpenFile::diskNotice, this, &Workspace::setNotice);
+    f->applyIndent(m_prefs->indent());
+    f->doc()->setAutoClosing(m_prefs->autoClose());
     m_files.append(f);
     EditorGroup *g = activeGroup();
     g->insertTab(g->currentIndex() + 1, f, false);
@@ -438,6 +574,15 @@ bool Workspace::saveFile(QObject *obj)
     QString error;
     if (!f->save(&error)) { setNotice(error); return false; }
     return true;
+}
+
+void Workspace::saveFormatted(QObject *obj)
+{
+    auto *f = qobject_cast<OpenFile *>(obj);
+    if (!f || f->isUntitled() || f->isDiff()) return;
+    if (!m_prefs->formatOnSave()) { saveFile(f); return; }
+    QPointer<OpenFile> file(f);
+    m_lang->formatThen(f, [this, file] { if (file && m_files.contains(file)) saveFile(file); });
 }
 
 bool Workspace::saveFileAs(QObject *obj, const QString &pathOrUrl)

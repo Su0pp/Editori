@@ -1,7 +1,9 @@
 #include "terminalsession.h"
 #include "ptyprocess.h"
 #include <QDir>
+#include <QProcess>
 #include <QProcessEnvironment>
+#include <QStandardPaths>
 #include <vterm.h>
 
 // ---------- libvterm glue ----------
@@ -41,19 +43,22 @@ static const VTermScreenCallbacks kCallbacks = {
 #endif
 };
 
-// Tokyo Night terminal palette.
-QColor TerminalSession::paletteColor(int i)
+// Tokyo Night terminal palette: 16 colours, foreground, background.
+static QVector<QColor> &termColors()
 {
-    static const QColor p[16] = {
+    static QVector<QColor> p = {
         QColor("#15161e"), QColor("#f7768e"), QColor("#9ece6a"), QColor("#e0af68"),
         QColor("#7aa2f7"), QColor("#bb9af7"), QColor("#7dcfff"), QColor("#a9b1d6"),
         QColor("#414868"), QColor("#ff7a93"), QColor("#b9f27c"), QColor("#ff9e64"),
         QColor("#7da6ff"), QColor("#bb9af7"), QColor("#0db9d7"), QColor("#c0caf5"),
+        QColor("#c0caf5"), QColor("#1a1b26"),
     };
-    return p[qBound(0, i, 15)];
+    return p;
 }
-QColor TerminalSession::defaultForeground() const { return QColor("#c0caf5"); }
-QColor TerminalSession::defaultBackground() const { return QColor("#1a1b26"); }
+QColor TerminalSession::paletteColor(int i) { return termColors().at(qBound(0, i, 15)); }
+QColor TerminalSession::defaultForeground() const { return termColors().at(16); }
+QColor TerminalSession::defaultBackground() const { return termColors().at(17); }
+void TerminalSession::setColors(const QVector<QColor> &c) { if (c.size() == 18) termColors() = c; }
 
 static VTermColor toVTerm(const QColor &c)
 {
@@ -67,14 +72,8 @@ TerminalSession::TerminalSession(QObject *parent) : QObject(parent)
     m_vt = vterm_new(m_rows, m_cols);
     vterm_set_utf8(m_vt, 1);
     vterm_output_set_callback(m_vt, cbOutput, this);
-    VTermState *state = vterm_obtain_state(m_vt);
-    for (int i = 0; i < 16; ++i) {
-        VTermColor c = toVTerm(paletteColor(i));
-        vterm_state_set_palette_color(state, i, &c);
-    }
-    VTermColor fg = toVTerm(defaultForeground()), bg = toVTerm(defaultBackground());
-    vterm_state_set_default_colors(state, &fg, &bg);
-    vterm_state_set_bold_highbright(state, 1);
+    applyColors();
+    vterm_state_set_bold_highbright(vterm_obtain_state(m_vt), 1);
     m_screen = vterm_obtain_screen(m_vt);
     vterm_screen_set_callbacks(m_screen, &kCallbacks, this);
     vterm_screen_enable_altscreen(m_screen, 1);
@@ -89,6 +88,18 @@ TerminalSession::TerminalSession(QObject *parent) : QObject(parent)
         emit runningChanged();
         emit finished();
     });
+}
+
+void TerminalSession::applyColors()
+{
+    VTermState *state = vterm_obtain_state(m_vt);
+    for (int i = 0; i < 16; ++i) {
+        VTermColor c = toVTerm(paletteColor(i));
+        vterm_state_set_palette_color(state, i, &c);
+    }
+    VTermColor fg = toVTerm(defaultForeground()), bg = toVTerm(defaultBackground());
+    vterm_state_set_default_colors(state, &fg, &bg);
+    emit updated();
 }
 
 TerminalSession::~TerminalSession()
@@ -112,13 +123,22 @@ bool TerminalSession::start(const QString &program, const QStringList &args, con
     return true;
 }
 
-bool TerminalSession::startShell(const QString &cwd)
+bool TerminalSession::startShell(const QString &cwd, const QString &command)
 {
+    const QString dir = QFileInfo(cwd).isDir() ? cwd : QDir::homePath();
+    QStringList custom = QProcess::splitCommand(command);
+    if (!custom.isEmpty()) {
+        const QString exe = QStandardPaths::findExecutable(custom.takeFirst());
+        if (!exe.isEmpty()) {   // otherwise fall back to the login shell
+            m_title = QFileInfo(exe).fileName();
+            emit titleChanged();
+            return start(exe, custom, dir);
+        }
+    }
     QString shell = qEnvironmentVariable("SHELL");
     if (shell.isEmpty() || !QFileInfo(shell).isExecutable()) shell = QStringLiteral("/bin/sh");
     m_title = QFileInfo(shell).fileName();
     emit titleChanged();
-    const QString dir = QFileInfo(cwd).isDir() ? cwd : QDir::homePath();
     return start(shell, {QStringLiteral("-l")}, dir);
 }
 

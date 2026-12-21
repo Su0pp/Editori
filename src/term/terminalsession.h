@@ -29,7 +29,7 @@ public:
     ~TerminalSession() override;
 
     bool start(const QString &program, const QStringList &args, const QString &cwd);
-    bool startShell(const QString &cwd);
+    bool startShell(const QString &cwd, const QString &command = {});
     void resize(int cols, int rows);
     int rows() const { return m_rows; }
     int cols() const { return m_cols; }
@@ -55,6 +55,9 @@ public:
     Q_INVOKABLE void terminate();
 
     static QColor paletteColor(int index);
+    // 16 palette colours, foreground, background: for every session after applyColors().
+    static void setColors(const QVector<QColor> &colors);
+    void applyColors();
     QColor defaultForeground() const;
     QColor defaultBackground() const;
 

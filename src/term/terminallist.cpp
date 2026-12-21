@@ -36,6 +36,12 @@ void TerminalList::setCurrentIndex(int i)
 QObject *TerminalList::current() const { return sessionAt(m_current); }
 QObject *TerminalList::sessionAt(int i) const { return i >= 0 && i < m_sessions.size() ? m_sessions.at(i) : nullptr; }
 
+void TerminalList::setColors(const QVector<QColor> &colors)
+{
+    TerminalSession::setColors(colors);
+    for (TerminalSession *s : std::as_const(m_sessions)) s->applyColors();
+}
+
 int TerminalList::newTerminal(const QString &cwd)
 {
     auto *s = new TerminalSession;
@@ -58,7 +64,7 @@ int TerminalList::newTerminal(const QString &cwd)
             if (i >= 0) close(i);
         });
     });
-    s->startShell(cwd);
+    s->startShell(cwd, m_shell);
     emit countChanged();
     m_current = -2;
     setCurrentIndex(row);

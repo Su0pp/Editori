@@ -9,7 +9,7 @@ Rectangle {
     width: Math.min(parent.width - 40, row.implicitWidth + 30)
     height: 48
     radius: Theme.radiusCard
-    color: "#2a2e45"
+    color: Theme.surfaceHigh
     border.color: Theme.tint(Theme.yellow, 0.35)
     opacity: shown ? 1 : 0
     scale: shown ? 1 : 0.9

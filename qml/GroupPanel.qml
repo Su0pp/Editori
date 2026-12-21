@@ -30,6 +30,15 @@ Rectangle {
         const it = group ? editors.itemAt(group.currentIndex) : null
         if (it) it.beginRename()
     }
+    // Where each tab is, for the saved session.
+    function viewStates() {
+        const out = []
+        for (let i = 0; i < editors.count; ++i) {
+            const v = editors.itemAt(i) ? editors.itemAt(i).view : null
+            out.push(v ? { line: v.caretLine(), col: v.caretColumn(), y: Math.round(v.contentY) } : {})
+        }
+        return out
+    }
     function findNext() { if (findCtl.pattern !== "") findCtl.next(); else findBar.show(false) }
     function findPrevious() { if (findCtl.pattern !== "") findCtl.previous(); else findBar.show(false) }
 
@@ -114,19 +123,27 @@ Rectangle {
                     function beginRename() { renameBox.begin() }
                     anchors.fill: parent
                     visible: index === panel.group.currentIndex
+                    Component.onCompleted: {
+                        const v = Workspace.takeView(panel.groupIndex, file)
+                        if (v.path !== undefined) code.restoreView(v.line || 0, v.col || 0, v.y || 0)
+                    }
                     CodeView {
                         id: code
                         anchors.fill: parent
-                        anchors.rightMargin: 4
+                        anchors.rightMargin: mini.visible ? mini.width + 4 : 4
+                        baseFontSize: Prefs.fontSize
+                        fontFamily: Prefs.editorFont
+                        lineSpacing: Prefs.lineSpacing
+                        scrollSpeed: Prefs.scrollSpeed
                         document: ed.file.document
                         highlighter: ed.file.highlighter
                         textColor: Theme.fg
                         lineNumberColor: Theme.outline
                         currentLineNumberColor: Theme.fgDim
-                        currentLineColor: "#1f2335"
+                        currentLineColor: Theme.surface
                         selectionColor: Theme.selection
                         caretColor: Theme.blue
-                        indentGuideColor: "#24283b"
+                        indentGuideColor: Theme.guide
                         findController: findCtl
                         gitGutter: ed.file.gitGutter
                         diagnostics: ed.file.isDiff ? null : ed.file.diagnostics
@@ -143,12 +160,20 @@ Rectangle {
                             else { Workspace.lang.dismissCompletion(); hoverCard.close() }
                         }
                     }
+                    MiniMap {
+                        id: mini
+                        visible: Prefs.minimap && ed.width > 460
+                        anchors { top: parent.top; bottom: parent.bottom; right: parent.right; rightMargin: 6 }
+                        width: 100
+                        view: code
+                        sliderColor: Theme.outline
+                    }
                     HoverCard { id: hoverCard; view: code; file: ed.file }
                     SignaturePopup { view: code; file: ed.file }
                     CompletionPopup { id: completionPopup; view: code; file: ed.file }
                     RenameBox { id: renameBox; view: code; file: ed.file }
-                    ScrollPill { view: code; anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.right: parent.right; anchors.bottomMargin: 14; width: 14 }
-                    ScrollPill { view: code; horizontal: true; anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.leftMargin: code.width - code.textAreaWidth; anchors.rightMargin: 16; height: 14 }
+                    ScrollPill { view: code; visible: needed && !mini.visible; anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.right: parent.right; anchors.bottomMargin: 14; width: 14 }
+                    ScrollPill { view: code; horizontal: true; anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.leftMargin: code.width - code.textAreaWidth; anchors.rightMargin: mini.visible ? mini.width + 10 : 16; height: 14 }
                 }
             }
         }

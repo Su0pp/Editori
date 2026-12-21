@@ -22,6 +22,10 @@ class CodeView : public QQuickPaintedItem {
     Q_PROPERTY(QObject *document READ documentObject WRITE setDocumentObject NOTIFY documentChanged)
     Q_PROPERTY(QObject *highlighter READ highlighterObject WRITE setHighlighterObject NOTIFY highlighterChanged)
     Q_PROPERTY(qreal fontSize READ fontSize WRITE setFontSize NOTIFY fontChanged)
+    // What Ctrl+0 goes back to; setting it also sets fontSize.
+    Q_PROPERTY(qreal baseFontSize READ baseFontSize WRITE setBaseFontSize)
+    Q_PROPERTY(qreal lineSpacing READ lineSpacing WRITE setLineSpacing NOTIFY fontChanged)
+    Q_PROPERTY(qreal scrollSpeed MEMBER m_scrollSpeed)
     Q_PROPERTY(QString fontFamily READ fontFamily WRITE setFontFamily NOTIFY fontChanged)
     Q_PROPERTY(qreal contentY READ contentY WRITE setContentY NOTIFY contentYChanged)
     Q_PROPERTY(qreal contentX READ contentX WRITE setContentX NOTIFY contentXChanged)
@@ -58,6 +62,10 @@ public:
 
     qreal fontSize() const { return m_font.pointSizeF(); }
     void setFontSize(qreal s);
+    qreal baseFontSize() const { return m_baseFontSize; }
+    void setBaseFontSize(qreal s);
+    qreal lineSpacing() const { return m_lineSpacing; }
+    void setLineSpacing(qreal s);
     QString fontFamily() const { return m_font.family(); }
     void setFontFamily(const QString &f);
     qreal contentY() const { return m_contentY; }
@@ -84,6 +92,8 @@ public:
     // Text of the primary selection if it is on one line (to prefill find), else empty.
     Q_INVOKABLE QString singleLineSelection() const;
     // Named editor commands for the command palette (undo, toggleComment, ...).
+    // Puts the caret and scroll position back where a saved session had them.
+    Q_INVOKABLE void restoreView(int line, int column, qreal y);
     Q_INVOKABLE bool runAction(const QString &name);
     Q_INVOKABLE void ensureCursorVisible();
     QObject *findController() const;
@@ -147,6 +157,7 @@ private:
     struct LineLayout { QString text; std::unique_ptr<QTextLayout> layout; };
 
     void updateMetrics();
+    QVector<TextPos> bracketPair();   // {open, close} around the caret's bracket, or empty
     void invalidateLayouts();
     QTextLayout *layoutFor(int line);
     qreal textLeft() const { return m_gutterWidth; }
@@ -185,6 +196,13 @@ private:
     int m_linkLength = 0;
     QFont m_font;
     qreal m_baseFontSize = 11;
+    qreal m_lineSpacing = 1.45;
+    qreal m_scrollSpeed = 1.0;
+    QVector<TextPos> m_brackets;
+    TextPos m_bracketsFor;
+    bool m_bracketsValid = false;
+    bool m_bracketsWaiting = false;
+    bool m_plainLayouts = false;   // some cached layouts were made before their line was highlighted
     qreal m_lineHeight = 20;
     qreal m_charWidth = 8;
     qreal m_ascentPad = 0;

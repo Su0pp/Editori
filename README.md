@@ -9,14 +9,11 @@
 Familiar VS Code-style workflow: tabs, split editors, multiple cursors, a fuzzy file finder and a command palette.
 Built in C++ and Qt Quick.
 
-[Features](#features) · [Install](#building-from-source) · [Shortcuts](#keyboard-shortcuts) · [Roadmap](#roadmap) · [License](#license)
+[Features](#features) · [Install](#building-from-source) · [Shortcuts](#keyboard-shortcuts) · [License](#license)
 
 </div>
 
-> **Status:** early development. Editori is usable for everyday editing, with the last stage
-> (settings, wallpaper colours and session restore) still on the way (see the [roadmap](#roadmap)).
-
-<!-- Screenshots will be added here once the remaining stages are done. -->
+<!-- Screenshots go here -->
 
 ## Features
 
@@ -26,7 +23,9 @@ Built in C++ and Qt Quick.
 - Syntax highlighting for 300+ languages via KDE's [KSyntaxHighlighting](https://invent.kde.org/frameworks/syntax-highlighting),
   re-highlighted incrementally as you type, with a hand-tuned Tokyo Night colour scheme.
 - Multiple cursors: add the next match (Ctrl+D), Alt+click, or add carets above and below.
-- Auto-indent, auto-closing brackets and quotes, smart backspace to tab stops, indent guides.
+- Auto-indent, auto-closing brackets and quotes, smart backspace to tab stops, indent guides, matching bracket highlight.
+- Follows each file's own indentation (2, 4 or 8 spaces, or tabs); click it in the status bar to change it.
+- Minimap with git changes, problems and search matches marked on it. Click or drag to scroll.
 - Line operations: move, duplicate, delete, toggle comment.
 - Grouped undo/redo, VS Code-style whole-line copy/cut/paste, and middle-click primary-selection paste.
 - Preserves your files exactly: Windows (CRLF) line endings and UTF-8 BOMs survive a save, and binary or
@@ -41,6 +40,7 @@ Built in C++ and Qt Quick.
   matched letters, and lists recently opened files first.
 - **Command palette** (Ctrl+Shift+P) with every command and its shortcut.
 - Go to line and column, language mode picker, untitled files and Save As.
+- Reopens each folder the way you left it: tabs, splits, cursor and scroll positions.
 - Safe by default: you're always asked before unsaved work is closed or lost.
 
 **Search**
@@ -80,8 +80,11 @@ Built in C++ and Qt Quick.
   server for your language and Editori finds it ([list](#language-servers)).
 
 **Look and feel**
-- Tokyo Night colours throughout, with Material 3 Expressive rounded panels, pill tabs and chips, and springy motion.
-- Smooth wheel scrolling.
+- Tokyo Night colours, or colours that follow your [wallpaper](#wallpaper-colours) and change with it live. Code and
+  terminal colours lean towards the wallpaper but stay distinct from each other.
+- Material 3 Expressive rounded panels, pill tabs and chips, and springy motion. Smooth wheel scrolling.
+- Settings page (Ctrl+,): colours, font, sizes, scroll speed, indentation, minimap, format on save, shell and more.
+  Changes apply at once and are saved in `~/.config/Editori/Editori.conf`.
 
 ## Dependencies
 
@@ -174,6 +177,18 @@ Use `-DCMAKE_INSTALL_PREFIX=/usr` at configure time to install under `/usr` inst
 | `EDITORI_TESTS` | `ON` | Build the Qt Test unit tests |
 | `CMAKE_BUILD_TYPE` | none | Use `Release` for daily use, `Debug` for development |
 
+## Wallpaper colours
+
+With **Colours: Wallpaper** (the default), Editori takes one colour from your wallpaper and turns the Tokyo Night
+palette towards it. It looks in this order:
+
+1. `~/.local/state/newshell/palette.json`, a file containing `{"source": "#rrggbb"}`
+2. `~/.local/state/newshell/wallpapers`, lines of the form `MONITOR|/path/to/image`
+3. `hyprctl hyprpaper listactive`
+
+If none of these find a wallpaper, it uses Tokyo Night. The folder is watched, so any wallpaper tool can re-theme
+Editori by writing the first file. Video wallpapers need `ffmpeg`.
+
 ## Keyboard shortcuts
 
 ### Files, tabs and groups
@@ -194,6 +209,7 @@ Use `-DCMAKE_INSTALL_PREFIX=/usr` at configure time to install under `/usr` inst
 | Toggle sidebar | Ctrl+B |
 | Show files / search / source control in sidebar | Ctrl+Shift+E / Ctrl+Shift+F / Ctrl+Shift+G |
 | Toggle terminal | Ctrl+` or Ctrl+Ö |
+| Settings | Ctrl+, |
 | New terminal | Ctrl+Shift+` or Ctrl+Shift+Ö |
 | Quit | Ctrl+Q |
 
@@ -235,6 +251,7 @@ Copy or cut with nothing selected takes the whole line, and pasting it inserts a
 | Suggest completions | Ctrl+Space |
 | Go to definition | F12 or Ctrl+click |
 | Find all references | Shift+F12 |
+| Go to matching bracket | Ctrl+Shift+\ |
 | Go back / forward | Alt+Left / Alt+Right |
 | Rename symbol | F2 |
 | Format file or selection | Shift+Alt+F |
@@ -259,17 +276,6 @@ Copy or cut with nothing selected takes the whole line, and pasting it inserts a
 | Bypass an app's mouse mode to select | Shift+drag |
 | Zoom | Ctrl+scroll |
 
-## Roadmap
-
-- [x] **Core editor:** text engine, highlighting, multiple cursors, file tree
-- [x] **Tabs and layout:** tabs, preview tabs, split editors, Go to File, command palette
-- [x] **Search:** find and replace in a file, project-wide search and replace with regex
-- [x] **Integrated terminal:** bottom panel with tabs
-- [x] **Git:** change markers in the gutter, source control panel, diff view
-- [x] **Language servers (LSP):** completion, diagnostics, go to definition, hover, rename, format
-- [ ] **Polish:** settings page, wallpaper-based accent colours, minimap, bracket matching, session restore
-
-Not planned: VS Code extension compatibility and a debugger.
 
 ## Development
 

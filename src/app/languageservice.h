@@ -27,6 +27,7 @@ public:
     ~LanguageService() override;
 
     void setRoot(const QString &path);
+    void setEnabled(bool on);   // off stops every server
     void attach(OpenFile *f);
     void detach(OpenFile *f);
     // The file in front: suggestions and hints for any other are dropped.
@@ -59,6 +60,9 @@ public:
     Q_INVOKABLE QString wordAtCaret(QObject *file) const;
     Q_INVOKABLE void rename(QObject *file, const QString &newName);
     Q_INVOKABLE void format(QObject *file);
+    // For format on save: formats if it can and calls `done` when the text is ready to be saved,
+    // after 1.5 s at the latest. Never complains.
+    void formatThen(OpenFile *file, const std::function<void()> &done);
     Q_INVOKABLE QVariantList problems() const;
     // Next (or previous) problem in the file from the caret, wrapping: {line, col} or empty.
     Q_INVOKABLE QVariantMap nextProblem(QObject *file, int direction) const;
@@ -144,5 +148,6 @@ private:
     QString m_signature;
     QPointer<OpenFile> m_signatureFile;
     int m_signatureLine = 0;
+    bool m_enabled = true;
     int m_generation = 0;   // bumped when the folder changes
 };

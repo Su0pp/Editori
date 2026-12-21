@@ -159,6 +159,7 @@ int main(int argc, char **argv)
         } else if (method == "textDocument/formatting") {
             QJsonArray e;
             const QStringList lines = docs[uri].split('\n');
+            if (lines[0].contains("HANG")) continue;
             if (lines[0].contains("WHOLE")) {   // like prettier: one edit replacing everything
                 QStringList o;
                 for (QString l : lines) { while (l.endsWith(' ')) l.chop(1); o << l; if (l == "split") o << "inserted"; }

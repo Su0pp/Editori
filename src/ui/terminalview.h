@@ -11,6 +11,8 @@ class TerminalSession;
 class TerminalView : public QQuickPaintedItem {
     Q_OBJECT
     Q_PROPERTY(QObject *session READ sessionObject WRITE setSessionObject NOTIFY sessionChanged)
+    Q_PROPERTY(qreal baseFontSize READ baseFontSize WRITE setBaseFontSize)
+    Q_PROPERTY(qreal scrollSpeed MEMBER m_scrollSpeed)
     Q_PROPERTY(qreal fontSize READ fontSize WRITE setFontSize NOTIFY fontChanged)
     Q_PROPERTY(int scrollOffset READ scrollOffset WRITE setScrollOffset NOTIFY scrollChanged)
     Q_PROPERTY(int scrollbackLines READ scrollbackLines NOTIFY scrollChanged)
@@ -26,6 +28,8 @@ public:
     void setSessionObject(QObject *o);
     qreal fontSize() const { return m_font.pointSizeF(); }
     void setFontSize(qreal s);
+    qreal baseFontSize() const { return m_baseFontSize; }
+    void setBaseFontSize(qreal s) { m_baseFontSize = s; setFontSize(s); }
     int scrollOffset() const { return m_scroll; }
     void setScrollOffset(int lines);
     int scrollbackLines() const;
@@ -94,6 +98,9 @@ private:
     QPointF m_clickPos;
     bool m_cursorOn = true;
     QTimer m_blink;
+    qreal m_baseFontSize = 10.5;
+    qreal m_scrollSpeed = 1.0;
+    qreal m_wheelRest = 0;   // part of a line not scrolled yet
     QColor m_cursorColor{"#7aa2f7"};
     QColor m_selectionColor{"#2e3c64"};
 };

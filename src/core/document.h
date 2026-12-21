@@ -32,7 +32,9 @@ public:
     const QString &line(int i) const { return m_buf.line(i); }
 
     int tabWidth() const { return m_tabWidth; }
-    void setTabWidth(int w) { m_tabWidth = qMax(1, w); }
+    void setTabWidth(int w) { setIndent(m_insertSpaces, w); }
+    bool insertSpaces() const { return m_insertSpaces; }
+    void setIndent(bool spaces, int width);
     int visualCol(int line, int col) const;
     int colForVisual(int line, int vcol) const;
     void setPageLines(int n) { m_pageLines = qMax(1, n); }
@@ -70,7 +72,7 @@ public:
     void moveLines(int direction);
     void duplicateLines(int direction);
     void deleteLines();
-    QString indentUnit() const { return QString(m_tabWidth, QLatin1Char(' ')); }
+    QString indentUnit() const { return m_insertSpaces ? QString(m_tabWidth, QLatin1Char(' ')) : QStringLiteral("\t"); }
     bool autoClosing() const { return m_autoClose; }
     void setAutoClosing(bool on) { m_autoClose = on; }
 
@@ -100,6 +102,7 @@ signals:
     void contentsChanged();
     void cursorsChanged();
     void modifiedChanged(bool modified);
+    void indentChanged();
 
 protected:
     enum Kind { KindOther, KindTyping, KindDelete };
@@ -127,6 +130,7 @@ protected:
     QVector<Cursor> m_cursors;
     int m_primary = 0;
     int m_tabWidth = 4;
+    bool m_insertSpaces = true;
     int m_pageLines = 30;
     QVector<Group> m_undo;
     int m_undoPos = 0;

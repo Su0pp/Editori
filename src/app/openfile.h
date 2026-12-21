@@ -21,6 +21,7 @@ class OpenFile : public QObject {
     Q_PROPERTY(bool modified READ isModified NOTIFY modifiedChanged)
     Q_PROPERTY(QString languageName READ languageName NOTIFY languageChanged)
     Q_PROPERTY(QString eolName READ eolName NOTIFY identityChanged)
+    Q_PROPERTY(QString indentName READ indentName NOTIFY indentChanged)   // "Spaces: 4"
     Q_PROPERTY(QObject *gitGutter READ gitGutterObject CONSTANT)
     Q_PROPERTY(QObject *diagnostics READ diagnosticsObject CONSTANT)
     Q_PROPERTY(bool isDiff READ isDiff NOTIFY identityChanged)
@@ -51,9 +52,17 @@ public:
     QObject *diffInfoObject() const;
     void makeDiff(const QString &sourcePath, bool staged);
     void setDiff(const InlineDiff &diff);
+    // Left over from another folder: not part of this one's session.
+    bool isGuest() const { return m_guest; }
+    void setGuest(bool g) { m_guest = g; }
     bool isModified() const;
     QString languageName() const;
     QString eolName() const;
+    QString indentName() const;
+    // `pref` is the setting: "auto" (go by the file), "2", "4", "8" or "tab".
+    void applyIndent(const QString &pref);
+    // Chosen by hand for this file; the setting no longer applies to it.
+    Q_INVOKABLE void chooseIndent(bool spaces, int width);
 
     bool load(const QString &path, QString *error);
     bool save(QString *error);
@@ -68,6 +77,7 @@ signals:
     void identityChanged();
     void modifiedChanged();
     void languageChanged();
+    void indentChanged();
     void diskNotice(const QString &notice);
     void saved();
 
@@ -87,6 +97,9 @@ private:
     QString m_path;
     QString m_untitledName;
     bool m_bom = false;
+    bool m_indentChosen = false;
+    bool m_guest = false;
+    QString m_indentPref;   // empty until applyIndent() is first called
     QByteArray m_lastSaved;
     QFileSystemWatcher m_watcher;
 };

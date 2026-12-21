@@ -1,5 +1,7 @@
 #pragma once
+#include <QElapsedTimer>
 #include <QObject>
+#include <QTimer>
 #include <QTextLayout>
 #include <QVector>
 #include <KSyntaxHighlighting/AbstractHighlighter>
@@ -27,10 +29,17 @@ public:
     QPair<QString, QString> blockCommentMarkers() const;
 
     const QVector<QTextLayout::FormatRange> &formats(int line);
+    // For painting: getting far into a big file means highlighting everything before it, so
+    // that is done in slices. advance() works for at most `ms` and says whether `line` is
+    // ready; want() continues in the background and progressed() reports.
+    bool ready(int line) const { return !definition().isValid() || m_valid > qMin(line, int(m_states.size()) - 1); }
+    bool advance(int line, int ms);
+    void want(int line);
     int highlightedLineCount() const { return m_counter; }
 
 signals:
     void definitionChanged();
+    void progressed();
 
 protected:
     void applyFormat(int offset, int length, const KSyntaxHighlighting::Format &format) override;
@@ -39,6 +48,7 @@ private:
     void resetAll();
     void onLinesReplaced(int from, int removed, int inserted);
     void ensure(int line);
+    void step();   // highlights line m_valid
 
     Document *m_doc;
     QVector<KSyntaxHighlighting::State> m_states;       // state at end of line i
@@ -47,5 +57,8 @@ private:
     QVector<QVector<QTextLayout::FormatRange>> m_formats;
     int m_valid = 0;        // lines [0, m_valid) are known up to date
     int m_counter = 0;
+    int m_wanted = -1;
+    QTimer m_slice;
+    QElapsedTimer m_reported;
     QVector<QTextLayout::FormatRange> *m_current = nullptr;
 };

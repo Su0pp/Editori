@@ -1,4 +1,5 @@
 #include "languageservice.h"
+#include "tokyotheme.h"
 #include "completionmodel.h"
 #include "document.h"
 #include "fileindex.h"
@@ -92,9 +93,16 @@ void LanguageService::setRoot(const QString &path)
     bumpStatus();
 }
 
+void LanguageService::setEnabled(bool on)
+{
+    if (on == m_enabled) return;
+    m_enabled = on;
+    setRoot(m_root);
+}
+
 void LanguageService::attach(OpenFile *f)
 {
-    if (!f || f->isDiff() || f->isUntitled() || m_root.isEmpty()) return;
+    if (!m_enabled || !f || f->isDiff() || f->isUntitled() || m_root.isEmpty()) return;
     if (m_docs.contains(f)) detach(f);
     Doc d;
     d.path = f->path();
@@ -494,10 +502,10 @@ void LanguageService::requestSignature(OpenFile *f)
         else if (param.isString()) { from = label.indexOf(param.toString()); to = from + param.toString().size(); }
         QString html = label.toHtmlEscaped();
         if (from >= 0 && to > from && to <= label.size())
-            html = label.left(from).toHtmlEscaped() + L("<font color=\"#7aa2f7\"><b>") + label.mid(from, to - from).toHtmlEscaped()
+            html = label.left(from).toHtmlEscaped() + TokyoTheme::accentTag() + label.mid(from, to - from).toHtmlEscaped()
                    + L("</b></font>") + label.mid(to).toHtmlEscaped();
         html.replace(QLatin1Char('\n'), L("<br>"));
-        if (sigs.size() > 1) html += QStringLiteral(" <font color=\"#565f89\">+%1</font>").arg(sigs.size() - 1);
+        if (sigs.size() > 1) html += QStringLiteral(" <font color=\"%1\">+%2</font>").arg(TokyoTheme::ui(TokyoTheme::Faint).name()).arg(sigs.size() - 1);
         m_signatureLine = file->doc()->primary().pos.line;
         if (html == m_signature) return;
         m_signature = html;
@@ -709,9 +717,8 @@ void LanguageService::format(QObject *obj)
     const bool part = sel.hasSelection() && running && running->provides("documentRangeFormattingProvider");
     LspClient *c = clientOrNotice(f, part ? "documentRangeFormattingProvider" : "documentFormattingProvider", tr("format files"));
     if (!c) return;
-    const auto indent = Lsp::detectIndent(f->doc()->buffer().lines());
     QJsonObject params{{L("textDocument"), docId(f)},
-                       {L("options"), QJsonObject{{L("tabSize"), indent.first}, {L("insertSpaces"), indent.second}}}};
+                       {L("options"), QJsonObject{{L("tabSize"), f->doc()->tabWidth()}, {L("insertSpaces"), f->doc()->insertSpaces()}}}};
     if (part) params.insert(L("range"), Lsp::range(sel.start(), sel.end()));
     QPointer<OpenFile> file(f);
     const int version = m_docs[f].version;
@@ -724,6 +731,35 @@ void LanguageService::format(QObject *obj)
         QVector<Lsp::Edit> edits = Lsp::parseEdits(r);
         if (!Lsp::normalizeEdits(file->doc()->buffer(), edits)
             || !Lsp::applyEdits(file->doc(), Lsp::refined(file->doc()->buffer(), edits))) emit notice(tr("Couldn't format: the server sent overlapping changes."));
+    });
+}
+
+void LanguageService::formatThen(OpenFile *f, const std::function<void()> &done)
+{
+    LspClient *c = clientFor(f);
+    if (!c || !c->provides("documentFormattingProvider")) { done(); return; }
+    flush(f);
+    const int version = m_docs[f].version;
+    auto finished = std::make_shared<bool>(false);
+    auto finish = [finished, done] { if (!*finished) { *finished = true; done(); } };
+    QPointer<OpenFile> file(f);
+    QPointer<LspClient> client(c);
+    const int id = c->request(L("textDocument/formatting"),
+        QJsonObject{{L("textDocument"), docId(f)},
+                    {L("options"), QJsonObject{{L("tabSize"), f->doc()->tabWidth()}, {L("insertSpaces"), f->doc()->insertSpaces()}}}},
+        [this, file, version, finish](const QJsonValue &r, const QString &err) {
+            if (file && err.isEmpty() && m_docs.contains(file)) {
+                flush(file);
+                QVector<Lsp::Edit> edits = Lsp::parseEdits(r);
+                if (m_docs[file].version == version && Lsp::normalizeEdits(file->doc()->buffer(), edits))
+                    Lsp::applyEdits(file->doc(), Lsp::refined(file->doc()->buffer(), edits));
+            }
+            finish();
+        });
+    QTimer::singleShot(1500, this, [client, id, finished, finish] {
+        if (*finished) return;
+        if (client) client->cancel(id);
+        finish();
     });
 }
 

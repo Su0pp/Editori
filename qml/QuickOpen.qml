@@ -32,7 +32,16 @@ Popup {
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
+    property var options: null         // [{label, run}] while choosing from a short list
+    property string optionsTitle
+    function openOptions(title, list) {
+        openWith("")
+        options = list
+        optionsTitle = title
+        refresh()
+    }
     function openPlaces(title, list) {
+        options = null
         languagePicker = false
         branchPicker = false
         places = list
@@ -43,6 +52,7 @@ Popup {
         refresh()
     }
     function openWith(prefix) {
+        options = null
         places = null
         languagePicker = false
         branchPicker = false
@@ -53,6 +63,7 @@ Popup {
         refresh()
     }
     function openBranches() {
+        options = null
         places = null
         languagePicker = false
         branchPicker = true
@@ -64,6 +75,7 @@ Popup {
         refresh()
     }
     function openLanguages() {
+        options = null
         places = null
         branchPicker = false
         languagePicker = true
@@ -75,6 +87,12 @@ Popup {
 
     function refresh() {
         const t = field.text
+        if (options) {
+            mode = "options"
+            items = Workspace.fuzzyFilter(options.map(o => o.label), t).map(h => ({ html: h.html, run: options[h.index].run }))
+            list.currentIndex = 0
+            return
+        }
         if (places) {
             mode = "places"
             const words = t.toLowerCase().split(/\s+/).filter(w => w !== "")
@@ -89,8 +107,8 @@ Popup {
         if (branchPicker) {
             mode = "branch"
             const names = branchList.map(b => b.name)
-            const hits = Workspace.fuzzyFilter(names, t).map(h => ({ html: h.html + (branchList[h.index].remote ? "   <font color=\"#565f89\">remote</font>" : "")
-                                                                          + (branchList[h.index].name === Workspace.git.branch ? "   <font color=\"#9ece6a\">current</font>" : ""),
+            const hits = Workspace.fuzzyFilter(names, t).map(h => ({ html: h.html + (branchList[h.index].remote ? "   <font color=\"" + Theme.comment + "\">remote</font>" : "")
+                                                                          + (branchList[h.index].name === Workspace.git.branch ? "   <font color=\"" + Theme.green + "\">current</font>" : ""),
                                                                   name: branchList[h.index].name, create: false }))
             const exact = names.indexOf(t.trim()) >= 0
             items = (t.trim() !== "" && !exact ? [{ html: "Create branch <b>" + t.trim().replace(/</g, "&lt;") + "</b>", name: t.trim(), create: true }] : []).concat(hits)
@@ -127,7 +145,7 @@ Popup {
         const it = items[i]
         if (!it) return
         if (mode === "files") { if (it.path) { close(); fileChosen(it.path) } }
-        else if (mode === "commands") { close(); Qt.callLater(it.run) }
+        else if (mode === "commands" || mode === "options") { close(); Qt.callLater(it.run) }
         else if (mode === "line") { if (it.line !== undefined) { close(); lineChosen(it.line, it.col) } }
         else if (mode === "language") { close(); languageChosen(it.name) }
         else if (mode === "places") { close(); placeChosen(it.place) }
@@ -173,8 +191,8 @@ Popup {
             height: 48
             fontSize: 15
             icon: root.mode === "commands" ? Icons.bolt : root.mode === "line" ? Icons.hash
-                : root.mode === "places" ? Icons.search : root.mode === "language" ? Icons.code : Icons.search
-            placeholder: root.places ? root.placesTitle : root.languagePicker ? "Select a language mode"
+                : root.mode === "options" ? Icons.check : root.mode === "places" ? Icons.search : root.mode === "language" ? Icons.code : Icons.search
+            placeholder: root.options ? root.optionsTitle : root.places ? root.placesTitle : root.languagePicker ? "Select a language mode"
                        : root.branchPicker ? "Switch branch, or type a name to create one"
                        : "Search files by name   ·   > commands   ·   : line"
             onTextChanged: root.refresh()
@@ -244,7 +262,13 @@ Popup {
                 MouseArea {
                     anchors.fill: parent
                     hoverEnabled: true
-                    onEntered: list.currentIndex = row.index
+                    // Only a moving mouse selects: not one the list happened to open under.
+                    property point last: Qt.point(-1, -1)
+                    onPositionChanged: (m) => {
+                        const p = mapToItem(null, m.x, m.y)
+                        if (last.x >= 0 && (p.x !== last.x || p.y !== last.y)) list.currentIndex = row.index
+                        last = Qt.point(p.x, p.y)
+                    }
                     onClicked: root.accept(row.index)
                 }
             }

@@ -202,7 +202,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 clip: true
                 textFormat: Text.RichText
-                text: "<font color=\"#565f89\">" + (row.line + 1) + "</font>&nbsp;&nbsp;" + row.preview
+                text: "<font color=\"" + Theme.comment + "\">" + (row.line + 1) + "</font>&nbsp;&nbsp;" + row.preview
                 color: Theme.fgDim
                 font.family: Theme.uiFont
                 font.pixelSize: 12

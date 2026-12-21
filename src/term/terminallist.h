@@ -1,5 +1,6 @@
 #pragma once
 #include <QAbstractListModel>
+#include <QColor>
 #include <QVector>
 
 class TerminalSession;
@@ -25,6 +26,8 @@ public:
     QObject *current() const;
     Q_INVOKABLE QObject *sessionAt(int i) const;
     Q_INVOKABLE int newTerminal(const QString &cwd);
+    void setColors(const QVector<QColor> &colors);
+    void setShell(const QString &command) { m_shell = command; }   // empty: the login shell
     Q_INVOKABLE void close(int i);
 
 signals:
@@ -34,4 +37,5 @@ signals:
 private:
     QVector<TerminalSession *> m_sessions;
     int m_current = -1;
+    QString m_shell;
 };

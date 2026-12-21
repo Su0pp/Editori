@@ -9,6 +9,9 @@ Item {
     property string icon
     signal clicked()
     implicitHeight: 40
+    Keys.onSpacePressed: clicked()
+    Keys.onReturnPressed: clicked()
+    Rectangle { anchors.fill: parent; anchors.margins: -3; radius: height / 2; color: "transparent"; border.width: 2; border.color: Theme.blue; visible: root.activeFocus }
     implicitWidth: row.implicitWidth + 40
 
     readonly property color fillColor: kind === "filled" ? Theme.blue

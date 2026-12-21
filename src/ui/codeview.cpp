@@ -5,6 +5,8 @@
 #include "linediff.h"
 #include "diffinfo.h"
 #include "diagnostics.h"
+#include "brackets.h"
+#include "tokyotheme.h"
 #include <QClipboard>
 #include <QCursor>
 #include <QFontDatabase>
@@ -68,6 +70,7 @@ CodeView::CodeView(QQuickItem *parent) : QQuickPaintedItem(parent)
         m_hoverRect = r;
         emit hoverAt(p.line, qBound(w.first, p.col, qMax(w.first, w.second - 1)), r);
     });
+    connect(TokyoTheme::notifier(), &TokyoTheme::Notifier::changed, this, [this] { invalidateLayouts(); update(); });
     connect(this, &CodeView::contentYChanged, this, &CodeView::endHover);
     connect(this, &CodeView::contentXChanged, this, &CodeView::endHover);
 }
@@ -120,11 +123,13 @@ void CodeView::setDocumentObject(QObject *o)
             }
         });
         connect(m_doc, &Document::contentsChanged, this, [this] {
+            m_bracketsValid = false;
             invalidateLayouts();
             recomputeLongestLine();
             updateMetrics();
             update();
         });
+        connect(m_doc, &Document::indentChanged, this, [this] { invalidateLayouts(); update(); });
         connect(m_doc, &Document::reset, this, [this] {
             m_saved = {Cursor{}};
             m_savedPrimary = 0;
@@ -152,6 +157,7 @@ void CodeView::setDocumentObject(QObject *o)
             update();
         });
     }
+    m_bracketsValid = false;
     m_contentY = m_targetY = m_contentX = 0;
     invalidateLayouts();
     recomputeLongestLine();
@@ -170,7 +176,15 @@ void CodeView::setHighlighterObject(QObject *o)
     if (h == m_hl) return;
     if (m_hl) disconnect(m_hl, nullptr, this, nullptr);
     m_hl = h;
-    if (m_hl) connect(m_hl, &Highlighter::definitionChanged, this, [this] { invalidateLayouts(); update(); });
+    if (m_hl) {
+        connect(m_hl, &Highlighter::definitionChanged, this, [this] { m_bracketsValid = false; invalidateLayouts(); update(); });
+        connect(m_hl, &Highlighter::progressed, this, [this] {
+            if (m_bracketsWaiting) m_bracketsValid = false;
+            if (m_plainLayouts) invalidateLayouts();
+            if (m_bracketsWaiting || m_plainLayouts) update();
+            m_plainLayouts = false;
+        });
+    }
     invalidateLayouts();
     emit highlighterChanged();
     update();
@@ -257,9 +271,29 @@ void CodeView::setFontSize(qreal s)
     update();
 }
 
-void CodeView::setFontFamily(const QString &f)
+void CodeView::setBaseFontSize(qreal s)
 {
-    if (f.isEmpty() || f == m_font.family()) return;
+    m_baseFontSize = qBound<qreal>(6, s, 48);
+    setFontSize(m_baseFontSize);
+}
+
+void CodeView::setLineSpacing(qreal s)
+{
+    s = qBound<qreal>(1.0, s, 2.5);
+    if (qFuzzyCompare(s, m_lineSpacing)) return;
+    const qreal topLine = m_contentY / m_lineHeight;
+    m_lineSpacing = s;
+    updateMetrics();
+    setContentY(topLine * m_lineHeight);
+    m_targetY = m_contentY;
+    emit fontChanged();
+    update();
+}
+
+void CodeView::setFontFamily(const QString &wanted)
+{
+    const QString f = wanted.isEmpty() ? pickMonospaceFamily() : wanted;
+    if (f == m_font.family()) return;
     m_font.setFamily(f);
     updateMetrics();
     invalidateLayouts();
@@ -274,7 +308,7 @@ void CodeView::updateMetrics()
 {
     const QFontMetricsF fm(m_font);
     const qreal oldLh = m_lineHeight, oldGutter = m_gutterWidth;
-    m_lineHeight = qCeil(fm.height() * 1.45);
+    m_lineHeight = qCeil(fm.height() * m_lineSpacing);
     m_charWidth = fm.horizontalAdvance(QLatin1Char('M'));
     m_ascentPad = (m_lineHeight - fm.height()) / 2.0;
     const int lines = m_doc ? m_doc->lineCount() : 1;
@@ -369,8 +403,12 @@ QTextLayout *CodeView::layoutFor(int line)
     opt.setFlags(QTextOption::IncludeTrailingSpaces);
     layout->setTextOption(opt);
     layout->setCacheEnabled(true);
-    if (m_hl) {
+    if (m_hl && !m_hl->ready(line)) {
+        m_plainLayouts = true;   // coloured once the highlighter gets here
+    } else if (m_hl) {
         QVector<QTextLayout::FormatRange> fr = m_hl->formats(line);
+        for (auto &r : fr)   // the highlighter's cache may predate the current colours
+            r.format.setForeground(TokyoTheme::color(TokyoTheme::Role(r.format.intProperty(TokyoTheme::RoleProperty))));
         if (text.size() == m_doc->line(line).size()) layout->setFormats(fr);
         else {
             QVector<QTextLayout::FormatRange> clipped;
@@ -416,6 +454,13 @@ TextPos CodeView::posAt(QPointF pt)
 
 // ---------- painting ----------
 
+static QColor tinted(TokyoTheme::Ui c, int alpha)
+{
+    QColor q = TokyoTheme::ui(c);
+    q.setAlpha(alpha);
+    return q;
+}
+
 static void roundedRect(QPainter *p, const QRectF &r, qreal radius, const QColor &c)
 {
     QPainterPath path;
@@ -431,6 +476,7 @@ void CodeView::paint(QPainter *p)
 
     const int first = qMax(0, int(m_contentY / m_lineHeight));
     const int last = qMin(m_doc->lineCount() - 1, int((m_contentY + height()) / m_lineHeight) + 1);
+    if (m_hl && !m_hl->advance(last, 12)) m_hl->want(last);
     const qreal tx = textLeft() - m_contentX;
     const bool focused = hasActiveFocus();
     const auto &cursors = viewCursors();
@@ -441,12 +487,12 @@ void CodeView::paint(QPainter *p)
         for (int line = first; line <= last; ++line) {
             const int k = diff->kindAt(line);
             if (k == DiffLineKind::Context) continue;
-            const QColor c = k == DiffLineKind::Added ? QColor(158, 206, 106, 38)
-                           : k == DiffLineKind::Removed ? QColor(247, 118, 142, 38) : QColor(41, 46, 66, 150);
+            const QColor c = k == DiffLineKind::Added ? tinted(TokyoTheme::Green, 38)
+                           : k == DiffLineKind::Removed ? tinted(TokyoTheme::Red, 38) : tinted(TokyoTheme::SurfaceHigh, 150);
             const qreal y = line * m_lineHeight - m_contentY;
             p->fillRect(QRectF(0, y, width(), m_lineHeight), c);
             if (k != DiffLineKind::Separator) {
-                const QColor bar = k == DiffLineKind::Added ? QColor("#9ece6a") : QColor("#f7768e");
+                const QColor bar = k == DiffLineKind::Added ? TokyoTheme::ui(TokyoTheme::Green) : TokyoTheme::ui(TokyoTheme::Red);
                 p->fillRect(QRectF(0, y, 3, m_lineHeight), bar);
             }
         }
@@ -502,14 +548,26 @@ void CodeView::paint(QPainter *p)
             if (i == cur) {
                 QPainterPath path;
                 path.addRoundedRect(rect, 5, 5);
-                p->fillPath(path, QColor(255, 158, 100, 70));
-                p->setPen(QPen(QColor("#ff9e64"), 1.4));
+                p->fillPath(path, tinted(TokyoTheme::Orange, 70));
+                p->setPen(QPen(TokyoTheme::ui(TokyoTheme::Orange), 1.4));
                 p->drawPath(path);
                 p->setPen(guide);
             } else {
-                roundedRect(p, rect, 5, QColor(224, 175, 104, 56));
+                roundedRect(p, rect, 5, tinted(TokyoTheme::Yellow, 56));
             }
         }
+    }
+
+    // The bracket at the caret and its partner.
+    for (const TextPos &b : bracketPair()) {
+        if (b.line < first || b.line > last) continue;
+        const qreal x0 = tx + xForPos(b), x1 = tx + xForPos({b.line, b.col + 1});
+        QPainterPath path;
+        path.addRoundedRect(QRectF(x0 - 1, b.line * m_lineHeight - m_contentY + 3, x1 - x0 + 2, m_lineHeight - 6), 5, 5);
+        p->fillPath(path, tinted(TokyoTheme::Blue, 46));
+        p->setPen(QPen(tinted(TokyoTheme::Blue, 150), 1));
+        p->drawPath(path);
+        p->setPen(guide);
     }
 
     // Selections.
@@ -538,8 +596,8 @@ void CodeView::paint(QPainter *p)
         for (const Diagnostic &d : dg->items()) {
             if (d.a.line > last) break;
             if (d.b.line < first) continue;
-            const QColor c = d.severity == Diagnostic::Error ? QColor("#f7768e") : d.severity == Diagnostic::Warning ? QColor("#e0af68")
-                           : d.severity == Diagnostic::Info ? QColor("#7aa2f7") : QColor("#737aa2");
+            const QColor c = d.severity == Diagnostic::Error ? TokyoTheme::ui(TokyoTheme::Red) : d.severity == Diagnostic::Warning ? TokyoTheme::ui(TokyoTheme::Yellow)
+                           : d.severity == Diagnostic::Info ? TokyoTheme::ui(TokyoTheme::Blue) : TokyoTheme::ui(TokyoTheme::Muted);
             for (int line = qMax(d.a.line, first); line <= qMin(d.b.line, last); ++line) {
                 const QString &s = m_doc->line(line);
                 int from = 0;
@@ -568,7 +626,7 @@ void CodeView::paint(QPainter *p)
     // The word Ctrl+click would follow.
     if (m_linkLength > 0 && m_link.line >= first && m_link.line <= last && m_link.line < m_doc->lineCount()) {
         const qreal y = (m_link.line + 1) * m_lineHeight - m_contentY - m_ascentPad * 0.75;
-        p->setPen(QPen(QColor("#7aa2f7"), 1.4));
+        p->setPen(QPen(TokyoTheme::ui(TokyoTheme::Blue), 1.4));
         p->drawLine(QPointF(tx + xForPos(m_link), y), QPointF(tx + xForPos({m_link.line, m_link.col + m_linkLength}), y));
     }
 
@@ -591,7 +649,7 @@ void CodeView::paint(QPainter *p)
             if (!m) continue;
             const qreal y = line * m_lineHeight - m_contentY;
             if (m & (GutterMark::Added | GutterMark::Modified)) {
-                const QColor c = (m & GutterMark::Added) ? QColor("#9ece6a") : QColor("#7aa2f7");
+                const QColor c = (m & GutterMark::Added) ? TokyoTheme::ui(TokyoTheme::Green) : TokyoTheme::ui(TokyoTheme::Blue);
                 roundedRect(p, QRectF(bx, y + 1, 3, m_lineHeight - 2), 1.5, c);
             }
             auto wedge = [&](qreal wy) {
@@ -600,7 +658,7 @@ void CodeView::paint(QPainter *p)
                 path.lineTo(bx + 5, wy);
                 path.lineTo(bx - 1, wy + 4);
                 path.closeSubpath();
-                p->fillPath(path, QColor("#f7768e"));
+                p->fillPath(path, TokyoTheme::ui(TokyoTheme::Red));
             };
             if (m & GutterMark::DeletedAbove) wedge(y);
             if (m & GutterMark::DeletedBelow) wedge(y + m_lineHeight);
@@ -615,7 +673,7 @@ void CodeView::paint(QPainter *p)
     for (int line = first; line <= last; ++line) {
         const bool cur = caretLines.contains(line);
         const int sev = dgLines ? dgLines->severityOnLine(line) : 0;
-        p->setPen(sev == Diagnostic::Error ? QColor("#f7768e") : sev == Diagnostic::Warning ? QColor("#e0af68")
+        p->setPen(sev == Diagnostic::Error ? TokyoTheme::ui(TokyoTheme::Red) : sev == Diagnostic::Warning ? TokyoTheme::ui(TokyoTheme::Yellow)
                   : cur ? m_currentLineNumberColor : m_lineNumberColor);
         const qreal y = line * m_lineHeight - m_contentY;
         const QRectF r(0, y, m_gutterWidth - m_charWidth * 1.6, m_lineHeight);
@@ -623,11 +681,26 @@ void CodeView::paint(QPainter *p)
         if (diff) {
             const int k = diff->kindAt(line);
             number = k == DiffLineKind::Removed ? diff->oldNumberAt(line) : diff->newNumberAt(line);
-            if (k == DiffLineKind::Added) p->setPen(QColor("#9ece6a"));
-            else if (k == DiffLineKind::Removed) p->setPen(QColor("#f7768e"));
+            if (k == DiffLineKind::Added) p->setPen(TokyoTheme::ui(TokyoTheme::Green));
+            else if (k == DiffLineKind::Removed) p->setPen(TokyoTheme::ui(TokyoTheme::Red));
         }
         if (number > 0) p->drawText(r, Qt::AlignRight | Qt::AlignVCenter, QString::number(number));
     }
+}
+
+QVector<TextPos> CodeView::bracketPair()
+{
+    if (!m_doc || m_diff || cursorCount() != 1 || viewPrimary().hasSelection()) return {};
+    const TextPos at = m_doc->buffer().clamp(viewPrimary().pos);
+    if (m_bracketsValid && at == m_bracketsFor) return m_brackets;
+    m_bracketsValid = true;
+    m_bracketsFor = at;
+    m_brackets.clear();
+    const BracketPair b = findBrackets(m_doc, m_hl, at);
+    if (b.ok) m_brackets = {b.open, b.close};
+    m_bracketsWaiting = b.waitingFor >= 0;
+    if (m_bracketsWaiting) m_hl->want(b.waitingFor + 200);
+    return m_brackets;
 }
 
 // ---------- cursor info / blink ----------
@@ -727,6 +800,16 @@ void CodeView::selectRange(int line, int column, int length)
     scrollToTarget(l * m_lineHeight - height() / 3, false);
 }
 
+void CodeView::restoreView(int line, int column, qreal y)
+{
+    if (!m_doc) return;
+    const TextPos p = m_doc->buffer().clamp({line, column});
+    m_saved = {Cursor{p, p, -1}};
+    m_savedPrimary = 0;
+    if (ownsCursors()) m_doc->setCursors(m_saved);
+    scrollToTarget(y, false);
+}
+
 bool CodeView::runAction(const QString &name)
 {
     if (!m_doc) return false;
@@ -740,6 +823,13 @@ bool CodeView::runAction(const QString &name)
     else if (name == QLatin1String("moveLineUp")) d.moveLines(-1);
     else if (name == QLatin1String("moveLineDown")) d.moveLines(1);
     else if (name == QLatin1String("deleteLine")) d.deleteLines();
+    else if (name == QLatin1String("jumpToBracket")) {
+        if (m_hl) m_hl->advance(d.primary().pos.line + kMaxBracketLines, 300);
+        const BracketPair b = findBrackets(m_doc, m_hl, d.primary().pos);
+        if (!b.ok) return false;
+        const bool atOpen = d.primary().pos == b.open || d.primary().pos == TextPos{b.open.line, b.open.col + 1};
+        d.setCursor(atOpen ? b.close : b.open);
+    }
     else if (name == QLatin1String("addNextOccurrence")) d.addCursorAtNextOccurrence();
     else if (name == QLatin1String("indent")) d.indent();
     else if (name == QLatin1String("outdent")) d.outdent();
@@ -1141,10 +1231,10 @@ void CodeView::wheelEvent(QWheelEvent *e)
     if (e->modifiers() & Qt::ShiftModifier) { pixel = pixel.transposed(); angle = angle.transposed(); }
     if (!pixel.isNull()) {
         m_smooth.stop();
-        setContentY(m_contentY - pixel.y() * kTouchpadScale);
+        setContentY(m_contentY - pixel.y() * kTouchpadScale * m_scrollSpeed);
         setContentX(m_contentX - pixel.x() * kTouchpadScale);
     } else {
-        const qreal linesY = angle.y() / 120.0 * kWheelLines;
+        const qreal linesY = angle.y() / 120.0 * kWheelLines * m_scrollSpeed;
         const qreal linesX = angle.x() / 120.0 * 6.0;
         if (linesY) scrollToTarget((m_smooth.isActive() ? m_targetY : m_contentY) - linesY * m_lineHeight, true);
         if (linesX) setContentX(m_contentX - linesX * m_charWidth);

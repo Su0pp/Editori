@@ -135,6 +135,8 @@ Rectangle {
                     anchors.rightMargin: 12
                     session: holder.session
                     autoResize: panel.settled
+                    baseFontSize: Prefs.terminalFontSize
+                    scrollSpeed: Prefs.scrollSpeed
                     cursorColor: Theme.blue
                     selectionColor: Theme.selection
                 }

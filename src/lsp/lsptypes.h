@@ -39,8 +39,6 @@ bool replacesOnly(const TextBuffer &buf, const QVector<Edit> &edits, const QStri
 // Splits big replacements (formatters often resend the whole file) into the parts that
 // really differ, so carets and problems stay where they are. Expects normalized edits.
 QVector<Edit> refined(const TextBuffer &buf, const QVector<Edit> &edits);
-// Indent width and whether it's spaces, guessed from the text (4 spaces if it has no indents).
-QPair<int, bool> detectIndent(const QStringList &lines);
 // Applies edits as one undo step. False (and no change) if they are invalid.
 bool applyEdits(Document *doc, QVector<Edit> edits);
 

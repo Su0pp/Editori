@@ -4,6 +4,7 @@
 #include "gitgutter.h"
 #include "diffinfo.h"
 #include "diagnostics.h"
+#include "indent.h"
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
@@ -18,7 +19,9 @@ OpenFile::OpenFile(QObject *parent)
     m_diagnostics->setDocument(m_doc);
     m_gutter->setDocumentObject(m_doc);
     connect(m_doc, &Document::modifiedChanged, this, &OpenFile::modifiedChanged);
+    connect(m_doc, &Document::indentChanged, this, &OpenFile::indentChanged);
     connect(m_hl, &Highlighter::definitionChanged, this, &OpenFile::languageChanged);
+    connect(m_hl, &Highlighter::definitionChanged, this, [this] { if (!m_indentPref.isEmpty()) applyIndent(m_indentPref); });
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this](const QString &p) {
         if (p != m_path) return;
         const QString n = reloadFromDisk();
@@ -66,6 +69,31 @@ QString OpenFile::suffix() const { return QFileInfo(name()).suffix().toLower(); 
 QString OpenFile::eolName() const
 {
     return m_doc->buffer().eol() == QLatin1String("\r\n") ? QStringLiteral("CRLF") : QStringLiteral("LF");
+}
+
+QString OpenFile::indentName() const
+{
+    return (m_doc->insertSpaces() ? tr("Spaces: %1") : tr("Tabs: %1")).arg(m_doc->tabWidth());
+}
+
+void OpenFile::applyIndent(const QString &pref)
+{
+    m_indentPref = pref;
+    if (m_indentChosen) return;
+    const bool makefile = languageName() == QLatin1String("Makefile");   // tabs are part of its syntax
+    if (makefile) { m_doc->setIndent(false, pref.toInt() ? pref.toInt() : 4); return; }
+    if (pref == QLatin1String("tab")) { m_doc->setIndent(false, 4); return; }
+    if (const int w = pref.toInt()) { m_doc->setIndent(true, w); return; }
+    const IndentStyle s = detectIndent(m_doc->buffer().lines());
+    const bool tabs = languageName() == QLatin1String("Go");   // gofmt's style
+    if (s.found && !(tabs && s.spaces)) m_doc->setIndent(s.spaces, s.width);
+    else m_doc->setIndent(!tabs, 4);
+}
+
+void OpenFile::chooseIndent(bool spaces, int width)
+{
+    m_indentChosen = true;
+    m_doc->setIndent(spaces, width);
 }
 
 void OpenFile::setLanguage(const QString &name) { m_hl->setDefinitionByName(name); }
@@ -168,6 +196,7 @@ QString OpenFile::reloadFromDisk()
     m_bom = bom;
     m_lastSaved = data;
     m_doc->setText(text);
+    if (!m_indentPref.isEmpty()) applyIndent(m_indentPref);
     m_doc->setCursor(keep);
     return {};
 }

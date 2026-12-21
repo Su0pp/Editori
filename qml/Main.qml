@@ -26,7 +26,10 @@ ApplicationWindow {
     readonly property var activePanel: groupRepeater.count > Workspace.activeGroupIndex ? groupRepeater.itemAt(Workspace.activeGroupIndex) : null
     readonly property var activeView: activePanel ? activePanel.currentView : null
 
-    function focusActive() { if (activePanel) activePanel.focusEditor() }
+    function focusActive() {
+        if (settings.open) settings.forceActiveFocus()
+        else if (activePanel) activePanel.focusEditor()
+    }
 
     // ----- file actions -----
     property var pendingAfterSave: null   // function to run after a Save As completes
@@ -35,7 +38,8 @@ ApplicationWindow {
     function save(file, then) {
         if (!file || file.isDiff) return
         if (file.isUntitled) { saveAs(file, then); return }
-        if (Workspace.saveFile(file) && then) then()
+        if (!then) { Workspace.saveFormatted(file); return }
+        if (Workspace.saveFile(file)) then()
     }
     function saveAs(file, then) {
         if (!file || file.isDiff) return
@@ -134,12 +138,43 @@ ApplicationWindow {
         saveAs(untitled[0], () => saveEverythingThen(done))
     }
 
+    // ----- session -----
+    function saveSession() {
+        const views = []
+        for (let i = 0; i < groupRepeater.count; ++i) views.push(groupRepeater.itemAt(i) ? groupRepeater.itemAt(i).viewStates() : [])
+        Workspace.saveSession(views, { sidebarShown: sidebarShown, sidebarWidth: sidebarWidth, terminalHeight: terminalHeight, ratios: groupRatios })
+    }
+    function applySessionUi() {
+        const ui = Workspace.sessionUi()
+        if (ui.sidebarShown !== undefined) sidebarShown = ui.sidebarShown
+        if (ui.sidebarWidth > 0) sidebarWidth = Math.max(180, Math.min(520, ui.sidebarWidth))
+        if (ui.terminalHeight > 0) terminalHeight = ui.terminalHeight
+        if (ui.ratios && ui.ratios.length === 3 && ui.ratios.every(r => r > 0)) groupRatios = [ui.ratios[0], ui.ratios[1], ui.ratios[2]]
+    }
+    function openFolder(url) { saveSession(); Workspace.switchFolder(url.toString()) }
+    Timer { interval: 20000; repeat: true; running: true; onTriggered: win.saveSession() }   // in case the session ends without a goodbye
+
+    Binding { target: Theme; property: "pal"; value: ColorScheme.colors }
+    Binding { target: ColorScheme; property: "mode"; value: Prefs.colorMode }
+    Binding { target: ColorScheme; property: "screenName"; value: win.screen ? win.screen.name : "" }
+
+    function pickIndent() {
+        const f = Workspace.currentFile
+        if (!f || f.isDiff) return
+        const choice = (label, spaces, n) => ({ label: label, run: () => f.chooseIndent(spaces, n) })
+        quickOpen.openOptions("Indentation for " + f.name, [choice("2 spaces", true, 2), choice("3 spaces", true, 3), choice("4 spaces", true, 4), choice("8 spaces", true, 8),
+                                                            choice("Tabs, 2 wide", false, 2), choice("Tabs, 4 wide", false, 4), choice("Tabs, 8 wide", false, 8)])
+    }
+    function pickFont() {
+        const set = f => () => { Prefs.editorFont = f }
+        quickOpen.openOptions("Editor font", [{ label: "Automatic", run: set("") }].concat(Prefs.monospaceFonts().map(f => ({ label: f, run: set(f) }))))
+    }
+
     onActiveChanged: if (active) Workspace.refreshFromDisk()   // pick up changes made outside Editori
 
     onClosing: (close) => {
-        if (closeConfirmed) return
         const mods = Workspace.modifiedFiles()
-        if (mods.length === 0) return
+        if (closeConfirmed || mods.length === 0) { saveSession(); return }
         close.accepted = false
         unsaved.fileCount = mods.length
         unsaved.fileName = mods[0].name
@@ -185,6 +220,10 @@ ApplicationWindow {
         { title: "View: Next Editor", keys: "Ctrl+Tab", run: () => Workspace.cycleTab(1) },
         { title: "View: Previous Editor", keys: "Ctrl+Shift+Tab", run: () => Workspace.cycleTab(-1) },
         { title: "View: Toggle Sidebar", keys: "Ctrl+B", run: () => win.sidebarShown = !win.sidebarShown },
+        { title: "View: Toggle Minimap", keys: "", run: () => Prefs.minimap = !Prefs.minimap },
+        { title: "Preferences: Open Settings", keys: "Ctrl+,", run: () => settings.show() },
+        { title: "Editor: Change Indentation…", keys: "", run: () => pickIndent() },
+        { title: "Go to Matching Bracket", keys: "Ctrl+Shift+\\", run: () => editorAction("jumpToBracket") },
         { title: "Quit", keys: "Ctrl+Q", run: () => win.close() },
         { title: "File Tree: Collapse All", keys: "", run: () => Workspace.fileTree.collapseAll() },
         { title: "Change Language Mode", keys: "", run: () => quickOpen.openLanguages() },
@@ -216,57 +255,60 @@ ApplicationWindow {
     ]
     function editorAction(name) { if (activeView) { activeView.runAction(name); activeView.forceActiveFocus() } }
 
-    Shortcut { sequence: "Ctrl+P"; onActivated: quickOpen.openWith("") }
-    Shortcut { sequence: "Ctrl+Shift+P"; onActivated: quickOpen.openWith(">") }
-    Shortcut { sequence: "F1"; onActivated: quickOpen.openWith(">") }
-    Shortcut { sequence: "Ctrl+G"; onActivated: quickOpen.openWith(":") }
-    Shortcut { sequence: "Ctrl+O"; onActivated: folderDialog.open() }
-    Shortcut { sequence: "F12"; onActivated: Workspace.lang.goToDefinition(Workspace.currentFile) }
-    Shortcut { sequence: "Shift+F12"; onActivated: Workspace.lang.findReferences(Workspace.currentFile) }
-    Shortcut { sequence: "Alt+Left"; onActivated: navigate(true) }
-    Shortcut { sequence: "Alt+Right"; onActivated: navigate(false) }
-    Shortcut { sequence: "F2"; onActivated: if (activePanel) activePanel.renameSymbol() }
-    Shortcut { sequence: "Shift+Alt+F"; onActivated: Workspace.lang.format(Workspace.currentFile) }
-    Shortcut { sequence: "Ctrl+Shift+M"; onActivated: showProblems() }
-    Shortcut { sequence: "F8"; onActivated: goToProblem(1) }
-    Shortcut { sequence: "Shift+F8"; onActivated: goToProblem(-1) }
-    Shortcut { sequence: "Ctrl+Shift+G"; onActivated: showGit() }
-    Shortcut { sequences: ["Ctrl+`", "Ctrl+Ö"]; onActivated: toggleTerminal() }
-    Shortcut { sequences: ["Ctrl+Shift+`", "Ctrl+~", "Ctrl+Shift+Ö"]; onActivated: newTerminal() }
-    Shortcut { sequence: "Ctrl+F"; onActivated: if (activePanel) activePanel.openFind(false) }
-    Shortcut { sequence: "Ctrl+H"; onActivated: if (activePanel) activePanel.openFind(true) }
-    Shortcut { sequence: "F3"; onActivated: if (activePanel) activePanel.findNext() }
-    Shortcut { sequence: "Shift+F3"; onActivated: if (activePanel) activePanel.findPrevious() }
-    Shortcut { sequence: "Ctrl+Shift+F"; onActivated: findInFiles() }
-    Shortcut { sequence: "Ctrl+Shift+E"; onActivated: { win.sidebarShown = true; sidebar.showFiles() } }
-    Shortcut { sequence: "Ctrl+N"; onActivated: Workspace.newFile() }
-    Shortcut { sequence: "Ctrl+S"; onActivated: save(Workspace.currentFile) }
-    Shortcut { sequence: "Ctrl+Shift+S"; onActivated: saveAs(Workspace.currentFile) }
-    Shortcut { sequence: "Ctrl+Alt+S"; onActivated: Workspace.saveAll() }
-    Shortcut { sequence: "Ctrl+W"; onActivated: closeCurrentTab() }
-    Shortcut { sequence: "Ctrl+B"; onActivated: win.sidebarShown = !win.sidebarShown }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+P"; onActivated: quickOpen.openWith("") }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+Shift+P"; onActivated: quickOpen.openWith(">") }
+    Shortcut { enabled: !settings.open; sequence: "F1"; onActivated: quickOpen.openWith(">") }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+G"; onActivated: quickOpen.openWith(":") }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+O"; onActivated: folderDialog.open() }
+    Shortcut { sequence: "Ctrl+,"; onActivated: settings.open ? settings.hide() : settings.show() }
+    Shortcut { enabled: !settings.open; sequences: ["Ctrl+Shift+\\", "Ctrl+|"]; onActivated: editorAction("jumpToBracket") }
+    Shortcut { enabled: !settings.open; sequence: "F12"; onActivated: Workspace.lang.goToDefinition(Workspace.currentFile) }
+    Shortcut { enabled: !settings.open; sequence: "Shift+F12"; onActivated: Workspace.lang.findReferences(Workspace.currentFile) }
+    Shortcut { enabled: !settings.open; sequence: "Alt+Left"; onActivated: navigate(true) }
+    Shortcut { enabled: !settings.open; sequence: "Alt+Right"; onActivated: navigate(false) }
+    Shortcut { enabled: !settings.open; sequence: "F2"; onActivated: if (activePanel) activePanel.renameSymbol() }
+    Shortcut { enabled: !settings.open; sequence: "Shift+Alt+F"; onActivated: Workspace.lang.format(Workspace.currentFile) }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+Shift+M"; onActivated: showProblems() }
+    Shortcut { enabled: !settings.open; sequence: "F8"; onActivated: goToProblem(1) }
+    Shortcut { enabled: !settings.open; sequence: "Shift+F8"; onActivated: goToProblem(-1) }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+Shift+G"; onActivated: showGit() }
+    Shortcut { enabled: !settings.open; sequences: ["Ctrl+`", "Ctrl+Ö"]; onActivated: toggleTerminal() }
+    Shortcut { enabled: !settings.open; sequences: ["Ctrl+Shift+`", "Ctrl+~", "Ctrl+Shift+Ö"]; onActivated: newTerminal() }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+F"; onActivated: if (activePanel) activePanel.openFind(false) }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+H"; onActivated: if (activePanel) activePanel.openFind(true) }
+    Shortcut { enabled: !settings.open; sequence: "F3"; onActivated: if (activePanel) activePanel.findNext() }
+    Shortcut { enabled: !settings.open; sequence: "Shift+F3"; onActivated: if (activePanel) activePanel.findPrevious() }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+Shift+F"; onActivated: findInFiles() }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+Shift+E"; onActivated: { win.sidebarShown = true; sidebar.showFiles() } }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+N"; onActivated: Workspace.newFile() }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+S"; onActivated: save(Workspace.currentFile) }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+Shift+S"; onActivated: saveAs(Workspace.currentFile) }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+Alt+S"; onActivated: Workspace.saveAll() }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+W"; onActivated: closeCurrentTab() }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+B"; onActivated: win.sidebarShown = !win.sidebarShown }
     Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
-    Shortcut { sequence: "Ctrl+\\"; onActivated: Workspace.splitRight() }
-    Shortcut { sequence: "Ctrl+Tab"; onActivated: Workspace.cycleTab(1) }
-    Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: Workspace.cycleTab(-1) }
-    Shortcut { sequence: "Ctrl+PgDown"; onActivated: Workspace.cycleTab(1) }
-    Shortcut { sequence: "Ctrl+PgUp"; onActivated: Workspace.cycleTab(-1) }
-    Shortcut { sequence: "Ctrl+Alt+Right"; onActivated: Workspace.moveTab(1) }
-    Shortcut { sequence: "Ctrl+Alt+Left"; onActivated: Workspace.moveTab(-1) }
-    Shortcut { sequence: "Ctrl+1"; onActivated: Workspace.focusGroup(0) }
-    Shortcut { sequence: "Ctrl+2"; onActivated: Workspace.focusGroup(1) }
-    Shortcut { sequence: "Ctrl+3"; onActivated: Workspace.focusGroup(2) }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+\\"; onActivated: Workspace.splitRight() }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+Tab"; onActivated: Workspace.cycleTab(1) }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+Shift+Tab"; onActivated: Workspace.cycleTab(-1) }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+PgDown"; onActivated: Workspace.cycleTab(1) }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+PgUp"; onActivated: Workspace.cycleTab(-1) }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+Alt+Right"; onActivated: Workspace.moveTab(1) }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+Alt+Left"; onActivated: Workspace.moveTab(-1) }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+1"; onActivated: Workspace.focusGroup(0) }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+2"; onActivated: Workspace.focusGroup(1) }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+3"; onActivated: Workspace.focusGroup(2) }
 
     Connections {
         target: Workspace
         function onActiveChanged() { Qt.callLater(win.focusActive) }
         function onGroupsChanged() { win.groupRatios = [1, 1, 1] }
+        function onSessionRestored() { win.applySessionUi() }
     }
 
     FolderDialog {
         id: folderDialog
         title: "Open folder"
-        onAccepted: Workspace.openFolder(selectedFolder.toString())
+        onAccepted: win.openFolder(selectedFolder)
     }
     FileDialog {
         id: saveDialog
@@ -305,6 +347,7 @@ ApplicationWindow {
     Item {
         anchors.fill: parent
         anchors.margins: Theme.gap
+        enabled: !settings.open   // nothing behind the settings page takes keys
 
         Sidebar {
             id: sidebar
@@ -431,7 +474,16 @@ ApplicationWindow {
             onLanguageRequested: quickOpen.openLanguages()
             onBranchRequested: quickOpen.openBranches()
             onProblemsRequested: win.showProblems()
+            onIndentRequested: win.pickIndent()
+            onSettingsRequested: settings.show()
         }
+    }
+
+    SettingsPage {
+        id: settings
+        anchors.fill: parent
+        onClosed: Qt.callLater(win.focusActive)
+        onFontPickerRequested: win.pickFont()
     }
 
     Snackbar {
@@ -440,5 +492,5 @@ ApplicationWindow {
         anchors.bottomMargin: 56
     }
 
-    Component.onCompleted: Qt.callLater(focusActive)
+    Component.onCompleted: { applySessionUi(); Qt.callLater(focusActive) }
 }

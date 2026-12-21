@@ -349,7 +349,7 @@ bool TerminalView::isAppShortcut(const QKeyEvent *e)
     if (k == Qt::Key_F1 && mods == Qt::NoModifier) return true;
     if (mods == Qt::ControlModifier) {
         switch (k) {
-        case Qt::Key_P: case Qt::Key_B: case Qt::Key_Q: case Qt::Key_Tab:
+        case Qt::Key_P: case Qt::Key_B: case Qt::Key_Q: case Qt::Key_Comma: case Qt::Key_Tab:
         case Qt::Key_PageUp: case Qt::Key_PageDown: case Qt::Key_1: case Qt::Key_2: case Qt::Key_3:
         case Qt::Key_QuoteLeft: case Qt::Key_Odiaeresis: case Qt::Key_AsciiTilde:
             return true;
@@ -398,7 +398,7 @@ void TerminalView::keyPressEvent(QKeyEvent *e)
     if (mods == Qt::ShiftModifier && e->key() == Qt::Key_PageUp) { setScrollOffset(m_scroll + m_session->rows() - 1); return; }
     if (mods == Qt::ShiftModifier && e->key() == Qt::Key_PageDown) { setScrollOffset(m_scroll - m_session->rows() + 1); return; }
     if (isZoomKey(e)) {
-        if (e->key() == Qt::Key_0) setFontSize(10.5);
+        if (e->key() == Qt::Key_0) setFontSize(m_baseFontSize);
         else setFontSize(fontSize() + (e->key() == Qt::Key_Minus ? -1 : 1));
         return;
     }
@@ -582,7 +582,10 @@ void TerminalView::wheelEvent(QWheelEvent *e)
     }
     const qreal notches = e->pixelDelta().y() != 0 ? e->pixelDelta().y() / (m_lh * 2.0 / kWheelLines) / kWheelLines
                                                    : e->angleDelta().y() / 120.0;
-    const int lines = qRound(notches * kWheelLines);
+    if (notches * m_wheelRest < 0) m_wheelRest = 0;
+    m_wheelRest += notches * kWheelLines * m_scrollSpeed;
+    const int lines = int(m_wheelRest);
+    m_wheelRest -= lines;
     if (!lines) return;
     if (m_session->mouseReporting() && m_scroll == 0) {        // app wants the wheel (vim, htop)
         for (int i = 0; i < qMin(qAbs(lines) / 2 + 1, 5); ++i) m_session->mouseButton(lines > 0 ? 4 : 5, true, e->modifiers());

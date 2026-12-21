@@ -1,4 +1,5 @@
 #include "completionmodel.h"
+#include "tokyotheme.h"
 #include "document.h"
 #include "openfile.h"
 #include <algorithm>
@@ -153,7 +154,7 @@ QVariant CompletionModel::data(const QModelIndex &i, int role) const
         const auto &hits = m_rows.at(i.row()).hits;
         for (int k = 0; k < it->label.size(); ++k) {
             const QString ch = QString(it->label.at(k)).toHtmlEscaped();
-            html += hits.contains(k) ? QStringLiteral("<font color=\"#7aa2f7\"><b>") + ch + QStringLiteral("</b></font>") : ch;
+            html += hits.contains(k) ? TokyoTheme::accentTag() + ch + QStringLiteral("</b></font>") : ch;
         }
         return html;
     }

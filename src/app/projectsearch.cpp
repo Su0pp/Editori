@@ -1,4 +1,5 @@
 #include "projectsearch.h"
+#include "tokyotheme.h"
 #include "document.h"
 #include "fileindex.h"
 #include "openfile.h"
@@ -70,7 +71,7 @@ QString ProjectSearch::previewHtml(const QString &line, int col, int length)
     QString html;
     if (start > 0 && !line.left(start).trimmed().isEmpty()) html += QStringLiteral("…");
     html += line.mid(start, col - start).toHtmlEscaped();
-    html += QStringLiteral("<font color=\"#16161e\"><span style=\"background-color:#e0af68\"><b>");
+    html += QStringLiteral("<font color=\"#16161e\"><span style=\"background-color:%1\"><b>").arg(TokyoTheme::ui(TokyoTheme::Yellow).name());
     html += line.mid(col, length).toHtmlEscaped();
     html += QStringLiteral("</b></span></font>");
     html += line.mid(col + length, end - col - length).toHtmlEscaped();

@@ -10,6 +10,8 @@ RowLayout {
     signal languageRequested()
     signal branchRequested()
     signal problemsRequested()
+    signal indentRequested()
+    signal settingsRequested()
     readonly property var lang: Workspace.lang
     readonly property var server: { lang.revision; return lang.status(root.file) }
     spacing: 6
@@ -60,7 +62,7 @@ RowLayout {
         tooltip: "Go to line (Ctrl+G)"
         onClicked: root.goToLineRequested()
     }
-    StatusChip { visible: !!root.file; text: "Spaces: 4" }
+    ClickChip { visible: !!root.file && !root.file.isDiff; text: root.file ? root.file.indentName : ""; tooltip: "Change this file's indentation"; onClicked: root.indentRequested() }
     StatusChip { visible: !!root.file; text: "UTF-8" }
     StatusChip { visible: !!root.file; text: root.file ? root.file.eolName : "" }
     ClickChip {   // language server
@@ -82,4 +84,5 @@ RowLayout {
         tooltip: "Change language mode"
         onClicked: root.languageRequested()
     }
+    IconButton { size: 28; icon: Icons.gear; tooltip: "Settings (Ctrl+,)"; onClicked: root.settingsRequested() }
 }

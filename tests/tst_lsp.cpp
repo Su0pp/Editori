@@ -1,12 +1,14 @@
 #include <QtTest>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QSettings>
 #include "completionmodel.h"
 #include "diagnostics.h"
 #include "document.h"
 #include "languageservice.h"
 #include "lsptypes.h"
 #include "openfile.h"
+#include "prefs.h"
 #include "workspace.h"
 
 using namespace Lsp;
@@ -52,8 +54,15 @@ struct Rig {
 
 class TstLsp : public QObject {
     Q_OBJECT
+    QTemporaryDir m_conf;
 private slots:
-    void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
+    void initTestCase() {
+        QStandardPaths::setTestModeEnabled(true);
+        QCoreApplication::setOrganizationName("EditoriTest");
+        QCoreApplication::setApplicationName("tst_lsp");
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, m_conf.path());
+    }
+
 
     // ---- pure helpers ----
     void changesRebuildTheText_data() {
@@ -445,9 +454,6 @@ private slots:
         QCOMPARE(d.buffer().lines().join('\n'), b);
     }
     void formatUsesTheFilesIndentation() {
-        QCOMPARE(detectIndent({"a", "  b", "    c", "  d"}), qMakePair(2, true));
-        QCOMPARE(detectIndent({"a", "\tb", "\t\tc"}), qMakePair(4, false));
-        QCOMPARE(detectIndent({"a", "b"}), qMakePair(4, true));
         Rig r("OPTIONS\n  a\n    b\n  c\n");
         QTRY_COMPARE(r.state(), QString("ready"));
         r.lang->format(r.f());
@@ -490,6 +496,44 @@ private slots:
         CompletionModel m;
         m.show(r.f(), QJsonArray{QJsonObject{{"label", "alphabetical"}, {"sortText", "0"}}, QJsonObject{{"label", "alphabet"}, {"sortText", "9"}}}, {0, 8}, {0, 8});
         QCOMPARE(m.item(0)->label, QString("alphabet"));
+    }
+
+    // ---- format on save ----
+    void formatOnSaveSavesFormattedText() {
+        Rig r("a  \nb\n");
+        r.ws.prefs()->setFormatOnSave(true);
+        QTRY_COMPARE(r.state(), QString("ready"));
+        r.caret(1, 1);
+        r.doc()->type("c  ");
+        r.ws.saveFormatted(r.f());
+        QTRY_COMPARE(get(r.path("a.fake")), QByteArray("a\nbc\n"));
+        QVERIFY(!r.f()->isModified());
+        r.ws.prefs()->setFormatOnSave(false);
+    }
+    void formatOnSaveNeverHoldsUpASave() {
+        Rig r("HANG  \n");   // the server never answers
+        r.ws.prefs()->setFormatOnSave(true);
+        QTRY_COMPARE(r.state(), QString("ready"));
+        r.caret(0, 0);
+        r.doc()->type("x");
+        r.ws.saveFormatted(r.f());
+        QTRY_COMPARE_WITH_TIMEOUT(get(r.path("a.fake")), QByteArray("xHANG  \n"), 4000);
+        Rig dead("y\n", {"--fail"});
+        dead.ws.prefs()->setFormatOnSave(true);
+        QTRY_COMPARE(dead.state(), QString("failed"));
+        dead.doc()->type("z");
+        dead.ws.saveFormatted(dead.f());
+        QCOMPARE(get(dead.path("a.fake")), QByteArray("zy\n"));   // at once
+        dead.ws.prefs()->setFormatOnSave(false);
+    }
+    void serversCanBeTurnedOff() {
+        Rig r("BUG\n");
+        QTRY_COMPARE(r.lang->errorCount(), 1);
+        r.ws.prefs()->setLanguageServers(false);
+        QCOMPARE(r.state(), QString("none"));
+        QTRY_COMPARE(r.lang->errorCount(), 0);
+        r.ws.prefs()->setLanguageServers(true);
+        QTRY_COMPARE(r.lang->errorCount(), 1);
     }
 };
 QTEST_GUILESS_MAIN(TstLsp)

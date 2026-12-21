@@ -610,6 +610,15 @@ QVector<QPair<int, int>> Document::lineBlocks() const
     return blocks;
 }
 
+void Document::setIndent(bool spaces, int width)
+{
+    width = qBound(1, width, 16);
+    if (spaces == m_insertSpaces && width == m_tabWidth) return;
+    m_insertSpaces = spaces;
+    m_tabWidth = width;
+    emit indentChanged();
+}
+
 void Document::indent()
 {
     const bool multiLine = std::any_of(m_cursors.begin(), m_cursors.end(), [](const Cursor &c) {
@@ -617,6 +626,7 @@ void Document::indent()
     });
     if (!multiLine) {
         editEach([&](const Cursor &c) {
+            if (!m_insertSpaces) return Edit{c.start(), c.end(), QStringLiteral("\t")};
             const int v = visualCol(c.start().line, c.start().col);
             return Edit{c.start(), c.end(), QString(m_tabWidth - v % m_tabWidth, QLatin1Char(' '))};
         }, KindTyping);

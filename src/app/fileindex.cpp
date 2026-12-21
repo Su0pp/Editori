@@ -1,4 +1,5 @@
 #include "fileindex.h"
+#include "tokyotheme.h"
 #include "fuzzy.h"
 #include <QCoreApplication>
 #include <QDateTime>
@@ -133,7 +134,7 @@ static QString highlighted(const QString &text, int offset, const QVector<int> &
     QString html;
     for (int i = 0; i < text.size(); ++i) {
         const QString ch = QString(text.at(i)).toHtmlEscaped();
-        if (positions.contains(offset + i)) html += QStringLiteral("<font color=\"#7aa2f7\"><b>") + ch + QStringLiteral("</b></font>");
+        if (positions.contains(offset + i)) html += TokyoTheme::accentTag() + ch + QStringLiteral("</b></font>");
         else html += ch;
     }
     return html;

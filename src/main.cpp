@@ -11,12 +11,18 @@
 #include "workspace.h"
 #include "textsearch.h"
 #include "terminalview.h"
+#include "minimap.h"
+#include "prefs.h"
+#include "colorscheme.h"
+#include <QFileInfo>
+#include <QFontDatabase>
 
 int main(int argc, char *argv[])
 {
     QGuiApplication app(argc, argv);
     QGuiApplication::setOrganizationName(QStringLiteral("Editori"));
     QGuiApplication::setApplicationName(QStringLiteral("Editori"));
+    QGuiApplication::setApplicationVersion(QStringLiteral(EDITORI_VERSION));
     QGuiApplication::setDesktopFileName(QStringLiteral("editori"));
     QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/data/editori.svg")));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
@@ -25,12 +31,20 @@ int main(int argc, char *argv[])
     qmlRegisterType<SvgIcon>("Editori.Core", 1, 0, "SvgIcon");
     qmlRegisterType<FindController>("Editori.Core", 1, 0, "FindController");
     qmlRegisterType<TerminalView>("Editori.Core", 1, 0, "TerminalView");
+    qmlRegisterType<MiniMap>("Editori.Core", 1, 0, "MiniMap");
     auto *workspace = new Workspace(&app);
+    qmlRegisterSingletonInstance("Editori.Core", 1, 0, "Prefs", workspace->prefs());
+    qmlRegisterSingletonInstance("Editori.Core", 1, 0, "ColorScheme", workspace->colorScheme());
     qmlRegisterSingletonInstance("Editori.Core", 1, 0, "Workspace", workspace);
 
     const QStringList args = app.arguments();
-    if (args.size() > 1) workspace->openFromCommandLine(args.at(1));
-    else if (!workspace->lastFolder().isEmpty()) workspace->openFolder(workspace->lastFolder());
+    if (args.size() > 1) {
+        workspace->openFromCommandLine(args.at(1));
+        if (QFileInfo(args.at(1)).isDir()) workspace->restoreSession();   // a file on its own opens alone
+    } else if (!workspace->lastFolder().isEmpty()) {
+        workspace->openFolder(workspace->lastFolder());
+        workspace->restoreSession();
+    }
 
     QQmlApplicationEngine engine;
     engine.load(QUrl(QStringLiteral("qrc:/qml/Main.qml")));

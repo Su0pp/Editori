@@ -1,6 +1,7 @@
 #pragma once
 #include <QHash>
 #include <QObject>
+#include <QVariant>
 #include <QVector>
 #include "filetreemodel.h"
 
@@ -12,6 +13,8 @@ class ProjectSearch;
 class TerminalList;
 class GitRepo;
 class LanguageService;
+class Prefs;
+class ColorScheme;
 
 // The open folder, the open files and the editor groups (up to 3, side by side).
 class Workspace : public QObject {
@@ -45,6 +48,8 @@ public:
     QObject *terminals() const;
     QObject *git() const;
     QObject *lang() const;
+    Prefs *prefs() const { return m_prefs; }
+    ColorScheme *colorScheme() const { return m_colors; }
     LanguageService *languageService() const { return m_lang; }
     Q_INVOKABLE int newTerminal();
     int groupCount() const { return m_groups.size(); }
@@ -75,6 +80,8 @@ public:
     Q_INVOKABLE void moveTab(int direction);
     Q_INVOKABLE void focusGroup(int index);
     Q_INVOKABLE bool saveFile(QObject *file);
+    // Ctrl+S: formats first if the setting is on. The save may finish a moment later.
+    Q_INVOKABLE void saveFormatted(QObject *file);
     Q_INVOKABLE bool saveFileAs(QObject *file, const QString &pathOrUrl);
     Q_INVOKABLE bool saveAll();
     Q_INVOKABLE QVariantList modifiedFiles() const;
@@ -87,11 +94,23 @@ public:
     Q_INVOKABLE QVariantList fuzzyFilter(const QStringList &items, const QString &query) const;
     Q_INVOKABLE void setNotice(const QString &n);
 
+    // ----- sessions: which files a folder had open, and where you were in them -----
+    // `views` is [[{line, col, y} per tab] per group]; `ui` is whatever the window wants back.
+    Q_INVOKABLE void saveSession(const QVariantList &views, const QVariantMap &ui);
+    // Reopens the folder's tabs. False if there was nothing to restore.
+    Q_INVOKABLE bool restoreSession();
+    Q_INVOKABLE QVariantMap sessionUi() const { return m_sessionUi; }
+    // Where a restored tab was; each answer is given once.
+    Q_INVOKABLE QVariantMap takeView(int group, QObject *file);
+    // Opens another folder: closes the saved tabs (unsaved ones stay) and restores that folder's.
+    Q_INVOKABLE void switchFolder(const QString &pathOrUrl);
+
 signals:
     void rootChanged();
     void groupsChanged();
     void activeChanged();
     void noticeChanged();
+    void sessionRestored();
 
 private:
     EditorGroup *createGroup(int at);
@@ -105,6 +124,14 @@ private:
     void watchFile(OpenFile *f);
     static QString toLocalPath(const QString &pathOrUrl);
 
+    QString sessionFile() const;
+
+    Prefs *m_prefs;
+    ColorScheme *m_colors;
+    QVariantMap m_sessionUi;
+    QHash<QString, QVariantMap> m_views;   // "group|path" -> where a restored tab was
+    QByteArray m_lastSession;
+    bool m_sessionActive = false;   // false when only a file was opened: its folder's session is left alone
     FileTreeModel *m_tree;
     FileIndex *m_index;
     ProjectSearch *m_search;

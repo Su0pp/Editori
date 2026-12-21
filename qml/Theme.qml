@@ -2,27 +2,29 @@ pragma Singleton
 import QtQuick
 
 QtObject {
-    // Tokyo Night
-    readonly property color window: "#16161e"
-    readonly property color panel: "#1a1b26"
-    readonly property color surface: "#1f2335"
-    readonly property color surfaceHigh: "#292e42"
-    readonly property color outline: "#3b4261"
-    readonly property color fg: "#c0caf5"
-    readonly property color fgDim: "#a9b1d6"
-    readonly property color muted: "#737aa2"
-    readonly property color comment: "#565f89"
-    readonly property color blue: "#7aa2f7"
-    readonly property color cyan: "#7dcfff"
-    readonly property color magenta: "#bb9af7"
-    readonly property color purple: "#9d7cd8"
-    readonly property color green: "#9ece6a"
-    readonly property color orange: "#ff9e64"
-    readonly property color yellow: "#e0af68"
-    readonly property color red: "#f7768e"
-    readonly property color teal: "#73daca"
-    readonly property color onAccent: "#16161e"
-    readonly property color selection: "#2e3c64"
+    // Tokyo Night, or turned towards the wallpaper: Main binds this to ColorScheme's colours.
+    property var pal: ({})
+    readonly property color guide: pal.surfaceHigh ?? "#24283b"
+    readonly property color window: pal.bgDark ?? "#16161e"
+    readonly property color panel: pal.bg ?? "#1a1b26"
+    readonly property color surface: pal.surface ?? "#1f2335"
+    readonly property color surfaceHigh: pal.surfaceHighest ?? "#292e42"
+    readonly property color outline: pal.outline ?? "#3b4261"
+    readonly property color fg: pal.text ?? "#c0caf5"
+    readonly property color fgDim: pal.textDim ?? "#a9b1d6"
+    readonly property color muted: pal.textMuted ?? "#737aa2"
+    readonly property color comment: pal.textFaint ?? "#565f89"
+    readonly property color blue: pal.blue ?? "#7aa2f7"
+    readonly property color cyan: pal.cyan ?? "#7dcfff"
+    readonly property color magenta: pal.purple ?? "#bb9af7"
+    readonly property color purple: pal.violet ?? "#9d7cd8"
+    readonly property color green: pal.green ?? "#9ece6a"
+    readonly property color orange: pal.orange ?? "#ff9e64"
+    readonly property color yellow: pal.yellow ?? "#e0af68"
+    readonly property color red: pal.red ?? "#f7768e"
+    readonly property color teal: pal.teal ?? "#73daca"
+    readonly property color onAccent: pal.primaryText ?? "#16161e"
+    readonly property color selection: pal.selection ?? "#2e3c64"
 
     // Material 3 Expressive shape scale
     readonly property int radiusPanel: 28
