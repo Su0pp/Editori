@@ -53,6 +53,12 @@ Pty::Pty(QObject *parent) : QObject(parent)
     m_reaper = new QTimer(this);
     m_reaper->setInterval(150);
     connect(m_reaper, &QTimer::timeout, this, &Pty::reap);
+    m_stopper = new QTimer(this);
+    m_stopper->setInterval(2000);
+    connect(m_stopper, &QTimer::timeout, this, [this] {
+        if (++m_stopStep > 2) { m_stopper->stop(); return; }   // nothing more to be done
+        signalAll(m_stopStep == 1 ? SIGHUP : SIGKILL);
+    });
 }
 
 Pty::~Pty()
@@ -63,7 +69,7 @@ Pty::~Pty()
 bool Pty::start(const QString &program, const QStringList &args, const QString &cwd,
                 int cols, int rows, const QStringList &env)
 {
-    if (m_pid > 0) return false;
+    if (m_pid > 0 || m_left > 0) return false;
     // Prepare everything before fork(): only async-signal-safe calls in the child.
     std::vector<QByteArray> argStore, envStore;
     argStore.push_back(program.toLocal8Bit());
@@ -173,22 +179,74 @@ void Pty::closeFd()
 
 void Pty::reap()
 {
+    if (m_left > 0) {   // wait for the rest of what's being stopped
+        if (m_stopper->isActive() && ::kill(-m_left, 0) == 0) return;
+        m_left = -1;
+        ended(m_leftCode);
+        return;
+    }
     if (m_pid <= 0) { m_reaper->stop(); return; }
     int status = 0;
     const pid_t r = waitpid(m_pid, &status, WNOHANG);
     if (r == 0) return;  // still running
-    m_reaper->stop();
+    const pid_t group = m_pid;
     m_pid = -1;
     int code = -1;
     if (r > 0) code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    if (m_stopper->isActive() && ::kill(-group, 0) == 0) {
+        m_left = group;
+        m_leftCode = code;
+        return;
+    }
+    ended(code);
+}
+
+void Pty::ended(int code)
+{
+    m_reaper->stop();
+    m_stopper->stop();
     drain();  // show the last output before closing
     closeFd();
     emit finished(code);
 }
 
+void Pty::signalAll(int sig)
+{
+    const pid_t group = m_pid > 0 ? m_pid : m_left;
+    if (group <= 0) return;
+    const pid_t front = m_fd >= 0 ? tcgetpgrp(m_fd) : -1;
+    if (front > 0 && front != group) ::kill(-front, sig);
+    ::kill(-group, sig);
+}
+
+void Pty::stop()
+{
+    if (m_pid <= 0 || m_stopper->isActive()) return;
+    m_stopStep = 0;
+    signalAll(SIGINT);
+    m_stopper->start();
+}
+
+QStringList Pty::workingDirs() const
+{
+    QStringList out;
+    const pid_t front = m_fd >= 0 ? tcgetpgrp(m_fd) : -1;
+    for (const pid_t p : {front, m_pid}) {
+        if (p <= 0) continue;
+        char buf[4096];
+        const ssize_t n = ::readlink(("/proc/" + QByteArray::number(qint64(p)) + "/cwd").constData(), buf, sizeof buf);
+        if (n <= 0) continue;
+        const QString dir = QString::fromLocal8Bit(buf, int(n));
+        if (!out.contains(dir)) out << dir;
+    }
+    return out;
+}
+
 void Pty::kill()
 {
     m_reaper->stop();
+    m_stopper->stop();
+    if (m_left > 0) { ::kill(-m_left, SIGKILL); m_left = -1; }
     if (m_pid > 0) {
         const pid_t pid = m_pid;
         m_pid = -1;

@@ -17,6 +17,7 @@ Prefs::Prefs(QObject *parent) : QObject(parent)
     setIndent(load("indent", m_indent).toString());
     setAutoClose(load("autoClose", m_autoClose).toBool());
     setFormatOnSave(load("formatOnSave", m_formatOnSave).toBool());
+    setSaveBeforeTask(load("saveBeforeTask", m_saveBeforeTask).toBool());
     setLanguageServers(load("languageServers", m_languageServers).toBool());
     setRestoreSession(load("restoreSession", m_restoreSession).toBool());
     setTerminalFontSize(load("terminalFontSize", m_terminalFontSize).toDouble());
@@ -43,6 +44,7 @@ void Prefs::reset()
     setIndent(QStringLiteral("auto"));
     setAutoClose(true);
     setFormatOnSave(false);
+    setSaveBeforeTask(true);
     setLanguageServers(true);
     setRestoreSession(true);
     setTerminalFontSize(10.5);
@@ -127,6 +129,14 @@ void Prefs::setAutoClose(bool v)
     m_autoClose = next;
     store("autoClose", next);
     emit autoCloseChanged();
+}
+
+void Prefs::setSaveBeforeTask(bool v)
+{
+    if (v == m_saveBeforeTask) return;
+    m_saveBeforeTask = v;
+    store("saveBeforeTask", v);
+    emit saveBeforeTaskChanged();
 }
 
 void Prefs::setFormatOnSave(bool v)

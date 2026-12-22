@@ -83,6 +83,50 @@ ApplicationWindow {
         terminalPanel.newTerminal()
     }
 
+    function splitTerminal() {
+        bottomShown = true
+        bottomView = "terminal"
+        terminalPanel.splitTerminal()
+    }
+
+    // ----- tasks -----
+    function lineForTasks() { return activeView ? activeView.caretLine() + 1 : 1 }
+    function pickTask() {
+        const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+        const list = Workspace.tasks(lineForTasks()).map(t => {
+            const said = t.problem !== "" ? "can't run here" : t.command.length > 64 ? t.command.substring(0, 63) + "…" : t.command
+            return { label: (t.where !== "" ? t.where + "  ›  " : "") + t.name, note: esc(said), run: () => runTask(t.id) }
+        })
+        quickOpen.openOptions(list.length > 0 ? "Run a task" : "No tasks found here", list.concat([{ label: "Edit this folder's tasks…", note: ".editori/tasks.json", run: () => editTasks() }]), Icons.play)
+    }
+    function runTask(id) {
+        if (!Workspace.runTask(id)) return
+        bottomShown = true
+        bottomView = "terminal"
+    }
+    function runLastTask() {
+        const id = Workspace.lastTask(lineForTasks())
+        if (id === "") pickTask()
+        else runTask(id)
+    }
+    function editTasks() { if (Workspace.editTasks()) Qt.callLater(focusActive) }
+    Connections {
+        target: Workspace.terminals
+        // Say so if a task fails where it can't be seen.
+        function onTaskEnded(tab, title, state, exitCode) {
+            const seen = win.bottomShown && win.bottomView === "terminal" && Workspace.terminals.currentTab === tab
+            if (state === "failed" && !seen) Workspace.setNotice("\"" + title + "\" failed with exit code " + exitCode + ".")
+        }
+    }
+    // A file named in the terminal's output; line and col are 0 when it didn't say.
+    function openFromTerminal(path, line, col) {
+        if (line > 0) { jumpTo(path, line - 1, Math.max(0, col - 1), 0); return }
+        const from = here()
+        if (!Workspace.openFile(path, true)) return
+        if (from) { backStack = backStack.concat([from]).slice(-100); forwardStack = [] }
+        Qt.callLater(focusActive)
+    }
+
     // ----- code navigation -----
     property var backStack: []      // [{path, line, col}]
     property var forwardStack: []
@@ -178,13 +222,14 @@ ApplicationWindow {
     function saveSession() {
         const views = []
         for (let i = 0; i < groupRepeater.count; ++i) views.push(groupRepeater.itemAt(i) ? groupRepeater.itemAt(i).viewStates() : [])
-        Workspace.saveSession(views, { sidebarShown: sidebarShown, sidebarWidth: sidebarWidth, terminalHeight: bottomHeight, ratios: groupRatios })
+        Workspace.saveSession(views, { sidebarShown: sidebarShown, sidebarWidth: sidebarWidth, terminalHeight: bottomHeight, ratios: groupRatios, recentTasks: Workspace.recentTasks() })
     }
     function applySessionUi() {
         const ui = Workspace.sessionUi()
         if (ui.sidebarShown !== undefined) sidebarShown = ui.sidebarShown
         if (ui.sidebarWidth > 0) sidebarWidth = Math.max(180, Math.min(520, ui.sidebarWidth))
         if (ui.terminalHeight > 0) bottomHeight = ui.terminalHeight
+        Workspace.setRecentTasks(ui.recentTasks || [])
         if (ui.ratios && ui.ratios.length === 3 && ui.ratios.every(r => r > 0)) groupRatios = [ui.ratios[0], ui.ratios[1], ui.ratios[2]]
     }
     function openFolder(url) { saveSession(); Workspace.switchFolder(url.toString()) }
@@ -235,7 +280,11 @@ ApplicationWindow {
         { title: "View: Show Files", keys: "Ctrl+Shift+E", run: () => { win.sidebarShown = true; sidebar.showFiles() } },
         { title: "Terminal: Toggle Terminal", keys: "Ctrl+` / Ctrl+Ö", run: () => toggleTerminal() },
         { title: "Terminal: New Terminal", keys: "Ctrl+Shift+` / Ctrl+Shift+Ö", run: () => newTerminal() },
+        { title: "Terminal: Split Terminal", keys: "Ctrl+Shift+5", run: () => splitTerminal() },
         { title: "Terminal: Kill Active Terminal", keys: "", run: () => { const t = Workspace.terminals; if (t.currentIndex >= 0) t.close(t.currentIndex) } },
+        { title: "Tasks: Run Task…", keys: "Ctrl+Shift+B", run: () => pickTask() },
+        { title: "Tasks: Run Last Task Again", keys: "F5", run: () => runLastTask() },
+        { title: "Tasks: Edit Tasks", keys: "", run: () => editTasks() },
         { title: "View: Show Source Control", keys: "Ctrl+Shift+G", run: () => showGit() },
         { title: "Git: Commit", keys: "", run: () => showGit() },
         { title: "Git: Open Changes (current file)", keys: "", run: () => openCurrentChanges() },
@@ -320,7 +369,7 @@ ApplicationWindow {
     Shortcut { enabled: !settings.open; sequence: "Ctrl+O"; onActivated: pickFolder() }
     Shortcut { enabled: !settings.open; sequence: "Ctrl+Alt+O"; onActivated: pickFile() }
     Shortcut { sequence: "Ctrl+,"; onActivated: settings.open ? settings.hide() : settings.show() }
-    Shortcut { enabled: !settings.open; sequences: ["Ctrl+Shift+\\", "Ctrl+|"]; onActivated: editorAction("jumpToBracket") }
+    Shortcut { enabled: !settings.open; sequences: ["Ctrl+Shift+\\", "Ctrl+|"]; onActivated: editorAction("jumpToBracket"); onActivatedAmbiguously: editorAction("jumpToBracket") }
     Shortcut { enabled: !settings.open; sequence: "F12"; onActivated: Workspace.lang.goToDefinition(Workspace.currentFile) }
     Shortcut { enabled: !settings.open; sequence: "Shift+F12"; onActivated: Workspace.lang.findReferences(Workspace.currentFile) }
     Shortcut { enabled: !settings.open; sequence: "Alt+Left"; onActivated: navigate(true) }
@@ -334,7 +383,11 @@ ApplicationWindow {
     Shortcut { enabled: !settings.open; sequence: "Shift+F8"; onActivated: goToProblem(-1) }
     Shortcut { enabled: !settings.open; sequence: "Ctrl+Shift+G"; onActivated: showGit() }
     Shortcut { enabled: !settings.open; sequences: ["Ctrl+`", "Ctrl+Ö"]; onActivated: toggleTerminal() }
-    Shortcut { enabled: !settings.open; sequences: ["Ctrl+Shift+`", "Ctrl+~", "Ctrl+Shift+Ö"]; onActivated: newTerminal() }
+    Shortcut { enabled: !settings.open; sequences: ["Ctrl+Shift+`", "Ctrl+~", "Ctrl+Shift+Ö"]; onActivated: newTerminal(); onActivatedAmbiguously: newTerminal() }
+    // One key press can match both ways of writing it, which Qt calls ambiguous.
+    Shortcut { enabled: !settings.open; sequences: ["Ctrl+Shift+5", "Ctrl+%"]; onActivated: splitTerminal(); onActivatedAmbiguously: splitTerminal() }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+Shift+B"; onActivated: pickTask() }
+    Shortcut { enabled: !settings.open; sequence: "F5"; onActivated: runLastTask() }
     Shortcut { enabled: !settings.open; sequence: "Ctrl+F"; onActivated: if (activePanel) activePanel.openFind(false) }
     Shortcut { enabled: !settings.open; sequence: "Ctrl+H"; onActivated: if (activePanel) activePanel.openFind(true) }
     Shortcut { enabled: !settings.open; sequence: "F3"; onActivated: if (activePanel) activePanel.findNext() }
@@ -551,6 +604,8 @@ ApplicationWindow {
                 settled: win.bottomShown && !bottomAnim.running
                 onHideRequested: win.hideBottom()
                 onViewSelected: (v) => bottomPanel.select(v)
+                onTaskRequested: win.pickTask()
+                onFileRequested: (path, line, col) => win.openFromTerminal(path, line, col)
                 Connections {
                     target: Workspace.terminals
                     function onCountChanged() { if (Workspace.terminals.count === 0 && win.bottomShown && win.bottomView === "terminal") win.hideBottom() }

@@ -5,6 +5,8 @@
 #include <QQuickPaintedItem>
 #include <QTimer>
 
+#include "termlinks.h"
+
 class TerminalSession;
 
 // Paints a TerminalSession's cell grid and turns keyboard/mouse input into terminal input.
@@ -18,6 +20,12 @@ class TerminalView : public QQuickPaintedItem {
     Q_PROPERTY(int scrollbackLines READ scrollbackLines NOTIFY scrollChanged)
     Q_PROPERTY(bool hasSelection READ hasSelection NOTIFY selectionChanged)
     Q_PROPERTY(bool autoResize READ autoResize WRITE setAutoResize NOTIFY autoResizeChanged)
+    // Alt+Left/Right go to the pane beside this one instead of to the shell.
+    Q_PROPERTY(bool inSplit MEMBER m_inSplit NOTIFY inSplitChanged)
+    // What the pointer is on, if it can be opened: how to, and where it is drawn.
+    Q_PROPERTY(QString linkHint READ linkHint NOTIFY linkChanged)
+    Q_PROPERTY(QRectF linkRect READ linkRect NOTIFY linkChanged)
+    Q_PROPERTY(QColor linkColor MEMBER m_linkColor NOTIFY colorsChanged)
     Q_PROPERTY(QColor cursorColor MEMBER m_cursorColor NOTIFY colorsChanged)
     Q_PROPERTY(QColor selectionColor MEMBER m_selectionColor NOTIFY colorsChanged)
 public:
@@ -45,6 +53,9 @@ public:
     bool autoResize() const { return m_autoResize; }
     void setAutoResize(bool on);
 
+    QString linkHint() const;
+    QRectF linkRect() const;
+
     void paint(QPainter *p) override;
 
 signals:
@@ -54,16 +65,26 @@ signals:
     void selectionChanged();
     void colorsChanged();
     void autoResizeChanged();
+    void inSplitChanged();
+    void linkChanged();
+    void paneRequested(int step);
+    void fileRequested(const QString &path, int line, int col);   // 1-based, 0 when not known
+    void urlRequested(const QString &url);
 
 protected:
     bool event(QEvent *e) override;
     void keyPressEvent(QKeyEvent *e) override;
+    void keyReleaseEvent(QKeyEvent *e) override;
+    void hoverEnterEvent(QHoverEvent *e) override { hoverMoveEvent(e); }
+    void hoverMoveEvent(QHoverEvent *e) override;
+    void hoverLeaveEvent(QHoverEvent *e) override;
     void inputMethodEvent(QInputMethodEvent *e) override;
     QVariant inputMethodQuery(Qt::InputMethodQuery q) const override;
     void mousePressEvent(QMouseEvent *e) override;
     void mouseMoveEvent(QMouseEvent *e) override;
     void mouseReleaseEvent(QMouseEvent *e) override;
     void mouseDoubleClickEvent(QMouseEvent *e) override;
+    void mouseUngrabEvent() override { m_linkPressed = m_selecting = false; }
     void wheelEvent(QWheelEvent *e) override;
     void geometryChange(const QRectF &n, const QRectF &o) override;
     void focusInEvent(QFocusEvent *e) override;
@@ -84,7 +105,29 @@ private:
     static bool drawBuiltinGlyph(QPainter *p, uint cp, const QRectF &r, const QColor &fg);
     void selectWord(Pos p);
 
+    // A link in the output, in cells [from, to) that may run over several lines.
+    struct Found {
+        TermLinks::Link link;
+        QString path;       // for a file: the one that exists
+        Pos from{0, 0}, to{0, 0};
+        bool valid = false;
+    };
+    Found linkAt(QPointF pt) const;
+    bool linksActive(Qt::KeyboardModifiers mods) const;
+    void updateLink(Qt::KeyboardModifiers mods);
+
     QPointer<TerminalSession> m_session;
+    Found m_link;
+    bool m_linkArmed = false;       // Ctrl is down: a click opens it
+    bool m_linkPressed = false;
+    QElapsedTimer m_linkOpened;     // a double click opens it once
+    bool m_hovering = false;
+    bool m_linkStale = true;        // what's under the pointer may have changed though it hasn't moved
+    Pos m_linkCell{-1, -1};         // where m_link was looked for
+    QPointF m_hoverPos;
+    QTimer m_linkTimer;             // looks again after new output
+    bool m_inSplit = false;
+    QColor m_linkColor{"#7dcfff"};
     QFont m_font;
     qreal m_cw = 8, m_lh = 18, m_ascent = 12;
     static constexpr qreal kPad = 10;

@@ -36,10 +36,12 @@ Popup {
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
-    property var options: null         // [{label, run}] while choosing from a short list
+    property var options: null         // [{label, run, note (html, optional)}] while choosing from a short list
     property string optionsTitle
-    function openOptions(title, list) {
+    property string optionsIcon
+    function openOptions(title, list, icon) {
         openWith("")
+        optionsIcon = icon || Icons.check
         options = list
         optionsTitle = title
         refresh()
@@ -112,7 +114,7 @@ Popup {
         }
         if (options) {
             mode = "options"
-            items = Workspace.fuzzyFilter(options.map(o => o.label), t).map(h => ({ html: h.html, run: options[h.index].run }))
+            items = Workspace.fuzzyFilter(options.map(o => o.label), t).map(h => ({ html: h.html + (options[h.index].note ? "&nbsp;&nbsp;&nbsp;<font color=\"" + Theme.comment + "\">" + options[h.index].note + "</font>" : ""), run: options[h.index].run }))
             list.currentIndex = 0
             return
         }
@@ -216,7 +218,7 @@ Popup {
             height: 48
             fontSize: 15
             icon: root.mode === "commands" ? Icons.bolt : root.mode === "line" ? Icons.hash
-                : root.mode === "options" ? Icons.check : root.mode === "places" ? Icons.search : root.mode === "language" ? Icons.code : Icons.search
+                : root.mode === "options" ? root.optionsIcon : root.mode === "places" ? Icons.search : root.mode === "language" ? Icons.code : Icons.search
             placeholder: root.options || root.prompt ? root.optionsTitle : root.places ? root.placesTitle : root.languagePicker ? "Select a language mode"
                        : root.branchPicker && root.merging ? "Merge which branch into " + root.repo.branch + "?"
                        : root.branchPicker ? "Switch branch, or type a name to create one"

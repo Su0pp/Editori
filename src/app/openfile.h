@@ -91,6 +91,8 @@ public:
     bool save(QString *error);
     bool saveAs(const QString &path, QString *error);
     // Re-reads the file after an outside change; returns a notice to show, or empty.
+    // Someone else changed or deleted the file since it was read or saved here.
+    bool differsOnDisk() const;
     QString reloadFromDisk();
     Q_INVOKABLE void setLanguage(const QString &name);
 

@@ -11,6 +11,7 @@
 #include <QPainterPath>
 #include <QStyleHints>
 #include <QtMath>
+#include <cmath>
 
 // Prefer Nerd Font builds (they carry the icons prompts like Starship use), then plain
 // monospace fonts; symbol-only Nerd Fonts are added as fallbacks for the icons.
@@ -40,12 +41,16 @@ TerminalView::TerminalView(QQuickItem *parent) : QQuickPaintedItem(parent)
     setActiveFocusOnTab(true);
     setAntialiasing(true);
     setCursor(Qt::IBeamCursor);
+    setAcceptHoverEvents(true);
     setFillColor(Qt::transparent);
     m_font.setFamilies(monoFamilies());
     m_font.setPointSizeF(10.5);
     m_font.setStyleHint(QFont::Monospace);
     m_font.setFixedPitch(true);
     updateMetrics();
+    m_linkTimer.setSingleShot(true);
+    m_linkTimer.setInterval(150);
+    connect(&m_linkTimer, &QTimer::timeout, this, [this] { updateLink(QGuiApplication::keyboardModifiers()); });
     m_blink.setInterval(560);
     connect(&m_blink, &QTimer::timeout, this, [this] { m_cursorOn = !m_cursorOn; update(); });
 }
@@ -60,8 +65,14 @@ void TerminalView::setSessionObject(QObject *o)
     m_session = s;
     m_scroll = 0;
     m_selActive = false;
+    m_link = {};
     if (m_session) {
-        connect(m_session, &TerminalSession::updated, this, [this] { update(); });
+        connect(m_session, &TerminalSession::updated, this, [this] {
+            m_linkStale = true;
+            if (m_link.valid) { m_link = {}; m_linkArmed = false; setCursor(Qt::IBeamCursor); emit linkChanged(); }
+            if (m_hovering && !m_linkTimer.isActive()) m_linkTimer.start();
+            update();
+        });
         connect(m_session, &TerminalSession::scrollbackPushed, this, [this](int n) {
             // Keep the viewed lines in place while scrolled up.
             if (m_scroll > 0) m_scroll = qMin(m_scroll + n, scrollbackLines());
@@ -81,6 +92,7 @@ void TerminalView::setFontSize(qreal s)
     m_font.setPointSizeF(s);
     updateMetrics();
     fitSession();
+    m_linkStale = true;
     emit fontChanged();
     update();
 }
@@ -122,6 +134,8 @@ void TerminalView::setScrollOffset(int lines)
     lines = qBound(0, lines, scrollbackLines());
     if (lines == m_scroll) return;
     m_scroll = lines;
+    m_linkStale = true;
+    if (m_hovering) m_linkTimer.start();
     emit scrollChanged();
     update();
 }
@@ -313,6 +327,17 @@ void TerminalView::paint(QPainter *p)
         }
     }
 
+    if (m_link.valid) {   // faint until Ctrl makes it clickable
+        QColor c = m_linkColor;
+        if (!m_linkArmed) c.setAlphaF(0.45);
+        for (int line = m_link.from.line; line <= m_link.to.line; ++line) {
+            const int r = line - sb + m_scroll;
+            if (r < 0 || r >= rows) continue;
+            const int a = line == m_link.from.line ? m_link.from.col : 0, b = line == m_link.to.line ? m_link.to.col : cols;
+            if (b > a) p->fillRect(QRectF(kPad + a * m_cw, kPad + (r + 1) * m_lh - 2, (b - a) * m_cw, 1.4), c);
+        }
+    }
+
     // Cursor (only when looking at the live screen).
     if (m_scroll == 0 && m_session->cursorVisible() && m_session->isRunning()) {
         const QPoint cur = m_session->cursor();
@@ -358,7 +383,7 @@ bool TerminalView::isAppShortcut(const QKeyEvent *e)
     }
     if (mods == (Qt::ControlModifier | Qt::ShiftModifier)) {
         switch (k) {
-        case Qt::Key_P: case Qt::Key_F: case Qt::Key_E: case Qt::Key_G: case Qt::Key_M: case Qt::Key_Backtab: case Qt::Key_Tab:
+        case Qt::Key_P: case Qt::Key_F: case Qt::Key_E: case Qt::Key_G: case Qt::Key_M: case Qt::Key_B: case Qt::Key_5: case Qt::Key_Percent: case Qt::Key_Backtab: case Qt::Key_Tab:
         case Qt::Key_QuoteLeft: case Qt::Key_AsciiTilde: case Qt::Key_Odiaeresis:
             return true;
         default: return false;
@@ -381,7 +406,9 @@ bool TerminalView::event(QEvent *e)
 {
     if (e->type() == QEvent::ShortcutOverride) {
         auto *ke = static_cast<QKeyEvent *>(e);
-        if (!isAppShortcut(ke)) { ke->accept(); return true; }
+        // A task that has ended has no use for F5, which runs it again.
+        const bool over = m_session && m_session->isTask() && !m_session->isRunning() && ke->key() == Qt::Key_F5 && ke->modifiers() == Qt::NoModifier;
+        if (!over && !isAppShortcut(ke)) { ke->accept(); return true; }
         ke->ignore();
         return false;
     }
@@ -392,6 +419,12 @@ void TerminalView::keyPressEvent(QKeyEvent *e)
 {
     if (!m_session) { e->ignore(); return; }
     const auto mods = e->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier);
+    if (e->key() == Qt::Key_Control) updateLink(e->modifiers() | Qt::ControlModifier);
+    else if (e->key() == Qt::Key_Shift) updateLink(e->modifiers() | Qt::ShiftModifier);
+    if (m_inSplit && mods == Qt::AltModifier && (e->key() == Qt::Key_Left || e->key() == Qt::Key_Right)) {
+        emit paneRequested(e->key() == Qt::Key_Left ? -1 : 1);
+        return;
+    }
     if (mods == (Qt::ControlModifier | Qt::ShiftModifier) && e->key() == Qt::Key_C) { copySelection(); return; }
     if (mods == (Qt::ControlModifier | Qt::ShiftModifier) && e->key() == Qt::Key_V) { paste(); return; }
     if (mods == Qt::ShiftModifier && e->key() == Qt::Key_Insert) { paste(); return; }
@@ -434,6 +467,119 @@ QVariant TerminalView::inputMethodQuery(Qt::InputMethodQuery q) const
 
 void TerminalView::focusInEvent(QFocusEvent *e) { QQuickPaintedItem::focusInEvent(e); m_cursorOn = true; m_blink.start(); update(); }
 void TerminalView::focusOutEvent(QFocusEvent *e) { QQuickPaintedItem::focusOutEvent(e); m_blink.stop(); update(); }
+
+void TerminalView::keyReleaseEvent(QKeyEvent *e)
+{
+    if (e->key() == Qt::Key_Control) updateLink(e->modifiers() & ~Qt::ControlModifier);
+    else if (e->key() == Qt::Key_Shift) updateLink(e->modifiers() & ~Qt::ShiftModifier);
+    QQuickPaintedItem::keyReleaseEvent(e);
+}
+
+// ---------- links ----------
+
+// A program that uses the mouse gets its clicks; Shift takes them back, as for selecting.
+bool TerminalView::linksActive(Qt::KeyboardModifiers mods) const
+{
+    return m_session && (!m_session->mouseReporting() || m_scroll > 0 || (mods & Qt::ShiftModifier));
+}
+
+TerminalView::Found TerminalView::linkAt(QPointF pt) const
+{
+    if (!m_session) return {};
+    const int rows = m_session->rows(), cols = m_session->cols(), sb = m_session->scrollbackLines();
+    const int r = int(std::floor((pt.y() - kPad) / m_lh)), c = int(std::floor((pt.x() - kPad) / m_cw));
+    if (r < 0 || r >= rows || c < 0 || c >= cols) return {};
+    const int row = sourceRow(r);
+    // A line that fills the width goes on in the next one.
+    const auto goesOn = [&](int src) {
+        if (m_session->cutOff(src)) return false;
+        const TerminalSession::Cell last = m_session->cell(src, cols - 1);
+        return last.width == 0 || (!last.text.isEmpty() && last.text != QLatin1String(" "));
+    };
+    int from = row, to = row;
+    while (from > -sb && row - from < 20 && goesOn(from - 1)) --from;
+    while (to < rows - 1 && to - row < 20 && goesOn(to)) ++to;
+    QString text;
+    QVector<Pos> cells;   // of each character
+    int at = -1;
+    for (int src = from; src <= to; ++src)
+        for (int x = 0; x < cols; ++x) {
+            const TerminalSession::Cell cell = m_session->cell(src, x);
+            if (src == row && x == c) at = cell.width == 0 ? text.size() - 1 : text.size();
+            if (cell.width == 0) continue;
+            const QString t = cell.text.isEmpty() ? QStringLiteral(" ") : cell.text;
+            text += t;
+            for (int i = 0; i < t.size(); ++i) cells.append({sb + src, x});
+        }
+    for (const TermLinks::Link &l : TermLinks::at(text, at)) {
+        Found f;
+        f.link = l;
+        if (m_session->cutOff(cells.last().line - sb) && l.start + l.length >= text.size()) continue;   // only its beginning
+        if (l.kind == TermLinks::Link::File) {
+            f.path = m_session->resolveFile(l.target, l.line > 0 || l.target.contains(QLatin1Char('/')));
+            if (f.path.isEmpty()) continue;
+        }
+        f.from = cells.at(l.start);
+        f.to = cells.at(l.start + l.length - 1);
+        f.to.col += qMax(1, m_session->cell(f.to.line - sb, f.to.col).width);
+        f.valid = true;
+        return f;
+    }
+    return {};
+}
+
+void TerminalView::updateLink(Qt::KeyboardModifiers mods)
+{
+    Found now;
+    if (m_hovering && !m_selecting && linksActive(mods)) {
+        const Pos cell{int(std::floor((m_hoverPos.y() - kPad) / m_lh)), int(std::floor((m_hoverPos.x() - kPad) / m_cw))};
+        now = !m_linkStale && cell == m_linkCell ? m_link : linkAt(m_hoverPos);   // finding one looks at files
+        m_linkCell = cell;
+        m_linkStale = false;
+    } else {
+        m_linkStale = true;
+    }
+    const bool armed = now.valid && (mods & Qt::ControlModifier);
+    if (now.valid == m_link.valid && armed == m_linkArmed && now.from == m_link.from && now.to == m_link.to && now.path == m_link.path) return;
+    m_link = now;
+    if (armed != m_linkArmed) setCursor(armed ? Qt::PointingHandCursor : Qt::IBeamCursor);
+    m_linkArmed = armed;
+    emit linkChanged();
+    update();
+}
+
+QString TerminalView::linkHint() const
+{
+    if (!m_link.valid) return {};
+    const QString keys = m_session && m_session->mouseReporting() && m_scroll == 0 ? QStringLiteral("Ctrl+Shift+click") : QStringLiteral("Ctrl+click");
+    if (m_link.link.kind == TermLinks::Link::Url) return keys + QStringLiteral(" to open in the browser");
+    const QString name = m_link.path.section(QLatin1Char('/'), -1);
+    return m_link.link.line > 0 ? keys + QStringLiteral(" to open %1 at line %2").arg(name).arg(m_link.link.line)
+                                : keys + QStringLiteral(" to open %1").arg(name);
+}
+
+QRectF TerminalView::linkRect() const
+{
+    if (!m_link.valid || !m_session) return {};
+    // The line under the pointer, for a link that wraps.
+    const int cols = m_session->cols(), sb = m_session->scrollbackLines();
+    const int line = qBound(m_link.from.line, sb + sourceRow(int((m_hoverPos.y() - kPad) / m_lh)), m_link.to.line);
+    const int a = line == m_link.from.line ? m_link.from.col : 0, b = line == m_link.to.line ? m_link.to.col : cols;
+    return cellRect(line - sb + m_scroll, a, qMax(1, b - a));
+}
+
+void TerminalView::hoverMoveEvent(QHoverEvent *e)
+{
+    m_hovering = true;
+    m_hoverPos = e->position();
+    updateLink(e->modifiers());
+}
+
+void TerminalView::hoverLeaveEvent(QHoverEvent *)
+{
+    m_hovering = false;
+    updateLink(Qt::NoModifier);
+}
 
 // ---------- clipboard ----------
 
@@ -502,7 +648,21 @@ void TerminalView::selectWord(Pos p)
 void TerminalView::mousePressEvent(QMouseEvent *e)
 {
     forceActiveFocus(Qt::MouseFocusReason);
+    m_linkPressed = false;
     if (!m_session) return;
+    if (e->button() == Qt::LeftButton && (e->modifiers() & Qt::ControlModifier) && linksActive(e->modifiers())) {
+        const Found f = linkAt(e->position());
+        if (f.valid) {   // opens on release, if the pointer is still there
+            if (m_linkOpened.isValid() && m_linkOpened.elapsed() < QGuiApplication::styleHints()->mouseDoubleClickInterval()
+                && QLineF(e->position(), m_clickPos).length() < 6) return;
+            m_link = f;
+            m_linkPressed = true;
+            m_clickPos = e->position();
+            m_clickCount = 0;
+            m_clickTimer.invalidate();
+            return;
+        }
+    }
     const bool report = m_session->mouseReporting() && !(e->modifiers() & Qt::ShiftModifier);
     const Pos p = posAt(e->position());
     if (report && m_scroll == 0) {
@@ -541,11 +701,16 @@ void TerminalView::mousePressEvent(QMouseEvent *e)
     update();
 }
 
-void TerminalView::mouseDoubleClickEvent(QMouseEvent *e) { mousePressEvent(e); }
+void TerminalView::mouseDoubleClickEvent(QMouseEvent *e)
+{
+    // The first click has opened the link already.
+    if (e->button() == Qt::LeftButton && (e->modifiers() & Qt::ControlModifier) && linksActive(e->modifiers()) && linkAt(e->position()).valid) return;
+    mousePressEvent(e);
+}
 
 void TerminalView::mouseMoveEvent(QMouseEvent *e)
 {
-    if (!m_session) return;
+    if (!m_session || m_linkPressed) return;
     if (m_session->mouseReporting() && !(e->modifiers() & Qt::ShiftModifier) && m_scroll == 0 && !m_selecting) {
         const Pos p = posAt(e->position());
         m_session->mouseMove(p.line - m_session->scrollbackLines(), p.col, e->modifiers());
@@ -561,7 +726,17 @@ void TerminalView::mouseMoveEvent(QMouseEvent *e)
 
 void TerminalView::mouseReleaseEvent(QMouseEvent *e)
 {
-    if (!m_session) return;
+    if (!m_session) { m_linkPressed = false; return; }
+    if (m_linkPressed) {
+        if (e->button() != Qt::LeftButton) return;
+        m_linkPressed = false;
+        const Found f = linkAt(e->position());   // the output may have moved on since
+        if (!f.valid || QLineF(e->position(), m_clickPos).length() > 8) return;
+        m_linkOpened.restart();
+        if (f.link.kind == TermLinks::Link::Url) emit urlRequested(f.link.target);
+        else emit fileRequested(f.path, f.link.line, f.link.col);
+        return;
+    }
     if (m_session->mouseReporting() && !(e->modifiers() & Qt::ShiftModifier) && m_scroll == 0 && !m_selecting) {
         const int btn = e->button() == Qt::LeftButton ? 1 : e->button() == Qt::MiddleButton ? 2 : 3;
         m_session->mouseButton(btn, false, e->modifiers());

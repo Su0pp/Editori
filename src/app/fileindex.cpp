@@ -66,6 +66,7 @@ void FileIndex::setRoot(const QString &root)
 {
     m_root = root;
     m_files.clear();
+    ++m_filesRevision;
     m_recent.clear();
     m_ready = false;
     emit readyChanged();
@@ -90,6 +91,7 @@ void FileIndex::finishScan(int generation, const QStringList &files)
 {
     if (generation != m_scanGen) return;
     m_files = files;
+    ++m_filesRevision;
     m_scannedAt = QDateTime::currentMSecsSinceEpoch();
     if (!m_ready) {
         m_ready = true;
@@ -179,6 +181,26 @@ void FileIndex::search(const QString &query, int limit)
             if (self && gen == self->m_searchGen) emit self->results(query, self->toVariant(r));
         }, Qt::QueuedConnection);
     });
+}
+
+QString FileIndex::onlyFileEnding(const QString &tail) const
+{
+    if (m_byNameFor != m_filesRevision) {
+        m_byName.clear();
+        m_byName.reserve(m_files.size());
+        for (int i = 0; i < m_files.size(); ++i) m_byName.insert(m_files.at(i).section(QLatin1Char('/'), -1), i);
+        m_byNameFor = m_filesRevision;
+    }
+    const QString ending = QLatin1Char('/') + tail;
+    QString hit;
+    const auto range = m_byName.equal_range(tail.section(QLatin1Char('/'), -1));
+    for (auto it = range.first; it != range.second; ++it) {
+        const QString &rel = m_files.at(it.value());
+        if (rel != tail && !rel.endsWith(ending)) continue;
+        if (!hit.isEmpty()) return {};
+        hit = rel;
+    }
+    return hit;
 }
 
 #include "moc_fileindex.cpp"

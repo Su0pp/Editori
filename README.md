@@ -66,9 +66,23 @@ Built in C++ and Qt Quick.
 - Bottom panel with tabs that runs your shell in the project folder (Ctrl+` or Ctrl+Ö).
 - Powered by [libvterm](https://www.leonerd.org.uk/code/libvterm/): 256-colour and truecolor, wide characters and emoji,
   full-screen apps like vim, htop and less, mouse reporting, bracketed paste.
+- Split a tab into up to four panes side by side (Ctrl+Shift+5) and drag the line between them. Alt+Left/Right moves
+  between panes.
+- Web addresses and file names in the output are links: Ctrl+click opens `src/main.cpp:12:5` at that line. Compiler,
+  Python, Node, Rust and grep output is understood, also when a line wraps or the path is relative to another folder.
 - 10,000 lines of scrollback, mouse selection, copy and paste.
 - Shell keys such as Ctrl+R, Ctrl+W and Ctrl+F go to the shell. Only a few editor shortcuts (Ctrl+P, Ctrl+`, ...)
   stay with Editori.
+
+**Tasks**
+- Run a project's commands from one list (Ctrl+Shift+B), and the last one again with F5. Each task gets its own terminal
+  tab that shows whether it's running, done or failed, and can be stopped or run again from there.
+- Tasks are found in `package.json` (npm, pnpm, yarn, bun), CMake, Make, just, Cargo, Go, Meson and pytest projects, also in
+  repositories in subfolders. The open Python, shell, JavaScript, Lua, Ruby, Perl, PHP or Go file can be run too.
+- Add your own in `.editori/tasks.json` ("Tasks: Edit Tasks" in the command palette writes an example). Simple tasks in
+  `.vscode/tasks.json` work as well; ones with `dependsOn`, `${input:…}` or an extension's type don't.
+- Unsaved files are saved first (a setting), but never over changes made outside Editori. Commands run in bash, zsh or sh;
+  with fish as your shell they run in bash.
 
 **Git**
 - Change markers in the gutter for added, modified and deleted lines, updated as you type.
@@ -241,6 +255,9 @@ Editori by writing the first file. Video wallpapers need `ffmpeg`.
 | Toggle terminal | Ctrl+` or Ctrl+Ö |
 | Settings | Ctrl+, |
 | New terminal | Ctrl+Shift+` or Ctrl+Shift+Ö |
+| Split terminal | Ctrl+Shift+5 |
+| Run a task | Ctrl+Shift+B |
+| Run the last task again | F5 |
 | Quit | Ctrl+Q |
 
 ### Search
@@ -306,6 +323,8 @@ Copy or cut with nothing selected takes the whole line, and pasting it inserts a
 |---|---|
 | Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V (or right-click) |
 | Paste the primary selection | Middle-click, Shift+Insert |
+| Open a link or file | Ctrl+click (Ctrl+Shift+click in programs that use the mouse) |
+| Go to the pane on the left / right | Alt+Left / Alt+Right |
 | Scroll back / forward a page | Shift+PgUp / Shift+PgDn |
 | Bypass an app's mouse mode to select | Shift+drag |
 | Zoom | Ctrl+scroll |
@@ -329,9 +348,9 @@ matcher, find/replace, project search, the terminal and file I/O. `tests/manual/
 src/core/   text buffer, document (cursors, editing, undo), highlighter, colour scheme, find/replace, conflict markers
 src/app/    workspace, open files, editor groups, file tree, file index, fuzzy matcher, project search, git
             (status, staging parts of files, history, blame, several repositories),
-            language service and quick fixes, problems list, system file picker
+            language service and quick fixes, problems list, tasks, system file picker
 src/lsp/    language server process, protocol parsing, table of known servers
-src/term/   pty process, libvterm terminal session, terminal tabs
+src/term/   pty process, libvterm terminal session, terminal tabs and panes, links in the output
 src/ui/     the CodeView editor and TerminalView surfaces, and the SVG icon item
 qml/        the user interface (Qt Quick)
 tests/      Qt Test unit tests

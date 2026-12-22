@@ -1,9 +1,11 @@
 #pragma once
 #include <QColor>
+#include <QMap>
 #include <QObject>
 #include <QPoint>
 #include <QVector>
 #include <deque>
+#include <functional>
 #include <vterm.h>
 
 class Pty;
@@ -28,14 +30,35 @@ public:
     explicit TerminalSession(QObject *parent = nullptr);
     ~TerminalSession() override;
 
-    bool start(const QString &program, const QStringList &args, const QString &cwd);
+    bool start(const QString &program, const QStringList &args, const QString &cwd, const QMap<QString, QString> &extraEnv = {});
     bool startShell(const QString &cwd, const QString &command = {});
+    // A task: one command, whose output stays after it ends and which can be run again.
+    struct Task {
+        QString title, command, shown, cwd;   // `shown`: the command as people should read it
+        QMap<QString, QString> env;
+    };
+    bool startTask(const Task &task);
+    // Runs it once more. If it's still going it is stopped first.
+    void restartTask();
+    void stopTask();
+    bool isTask() const { return m_isTask; }
+    // "" for a shell; "running", "ok", "failed" or "stopped" for a task.
+    QString taskState() const;
+    // Where the terminal is now: the foreground program's folder first.
+    QStringList workingDirs() const;
+    // Full path of a file named in the output, or empty if there's no such file. `precise`: it looks like a
+    // path or came with a line number, so looking further for it is worthwhile.
+    using Resolver = std::function<QString(const QString &path, bool precise)>;
+    void setResolver(Resolver r) { m_resolver = std::move(r); }
+    QString resolveFile(const QString &path, bool precise) const;
     void resize(int cols, int rows);
     int rows() const { return m_rows; }
     int cols() const { return m_cols; }
 
     Cell cell(int row, int col) const;  // row < 0 reads scrollback (-1 = newest)
     QString lineText(int row) const;
+    // A line kept from when the terminal was wider: its end can't be seen, or trusted to go on below.
+    bool cutOff(int row) const;
     int scrollbackLines() const { return int(m_scrollback.size()); }
     QPoint cursor() const { return m_cursor; }  // x = col, y = row
     bool cursorVisible() const { return m_cursorVisible; }
@@ -79,12 +102,15 @@ signals:
     void runningChanged();
     void sizeChanged();
     void finished();
+    void closeRequested();   // Enter in a task that has ended
     void bell();
     void scrollbackPushed(int lines);
 
 private:
     Cell convert(const VTermScreenCell &c) const;
     void onData(const QByteArray &data);
+    void taskEnded();
+    void onTaskMessage(const QString &text, const char *color);
 
     VTerm *m_vt = nullptr;
     VTermScreen *m_screen = nullptr;
@@ -101,4 +127,7 @@ private:
     QString m_titleBuf;
     bool m_running = false;
     int m_exitCode = 0;
+    Task m_task;
+    bool m_isTask = false, m_stopping = false, m_again = false;
+    Resolver m_resolver;
 };

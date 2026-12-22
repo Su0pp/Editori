@@ -4,6 +4,7 @@
 #include <QVariant>
 #include <QVector>
 #include "filetreemodel.h"
+#include "tasks.h"
 
 class EditorGroup;
 class GroupListModel;
@@ -113,6 +114,18 @@ public:
     Q_INVOKABLE void clearNotice();
     // The window came to the front: pick up what changed outside Editori.
     Q_INVOKABLE void refreshFromDisk();
+    // ----- tasks -----
+    // What can be run here: [{id, name, command, where, problem}], the ones used last first. `line`: the caret's, 1-based.
+    Q_INVOKABLE QVariantList tasks(int line);
+    // Saves (if the setting is on) and runs one of them in the terminal. False, with a notice, if it can't.
+    Q_INVOKABLE bool runTask(const QString &id);
+    // The one that ran last here, if it's still offered.
+    Q_INVOKABLE QString lastTask(int line);
+    Q_INVOKABLE QStringList recentTasks() const { return m_recentTasks; }
+    Q_INVOKABLE void setRecentTasks(const QStringList &ids) { m_recentTasks = ids.mid(0, 20); }
+    // Opens the folder's own list, writing an example first if there's none.
+    Q_INVOKABLE bool editTasks();
+
     // Fuzzy-filters display strings; returns [{index, html}] best first.
     Q_INVOKABLE QVariantList fuzzyFilter(const QStringList &items, const QString &query) const;
     Q_INVOKABLE void setNotice(const QString &n);
@@ -160,6 +173,9 @@ private:
     void watchFile(OpenFile *f);
     static QString toLocalPath(const QString &pathOrUrl);
 
+    QString findNamedFile(const QString &path, bool precise) const;   // for names in terminal output
+    QVector<Tasks::Task> m_tasks;       // as last listed
+    QStringList m_recentTasks;          // ids, last used first
     QString sessionFile() const;
     QString relocate(const QString &from, const QString &to);
     void closeEverywhere(OpenFile *f);

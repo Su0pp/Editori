@@ -60,6 +60,8 @@ Workspace::Workspace(QObject *parent)
     connect(m_prefs, &Prefs::autoCloseChanged, this, [this] { for (OpenFile *f : m_files) f->doc()->setAutoClosing(m_prefs->autoClose()); });
     connect(m_prefs, &Prefs::languageServersChanged, this, [this] { m_lang->setEnabled(m_prefs->languageServers()); });
     connect(m_prefs, &Prefs::terminalShellChanged, this, [this] { m_terminals->setShell(m_prefs->terminalShell()); });
+    m_terminals->setResolver([this](const QString &path, bool precise) { return findNamedFile(path, precise); });
+    connect(m_terminals, &TerminalList::taskEnded, this, &Workspace::refreshFromDisk);   // it may have changed files
     m_lang->setEnabled(m_prefs->languageServers());
     m_terminals->setShell(m_prefs->terminalShell());
     connect(this, &Workspace::activeChanged, this, [this] { m_lang->setActiveFile(currentFile()); });
@@ -71,6 +73,8 @@ Workspace::Workspace(QObject *parent)
         m_search->setRoot(rootPath());
         m_repos->setRoot(rootPath());
         m_lang->setRoot(rootPath());
+        m_tasks.clear();
+        m_recentTasks.clear();
     });
     // Index or HEAD moved (stage, commit, checkout...): re-read every gutter base and diff of that repository.
     connect(m_repos, &GitRepos::indexChanged, this, [this](GitRepo *repo) {
@@ -404,6 +408,121 @@ void Workspace::watchFile(OpenFile *f)
     connect(f, &OpenFile::saved, this, [this, f] { if (GitRepo *r = m_repos->repoFor(f->path())) r->refresh(); });
     updateGutter(f);
 }
+
+// ---------- tasks ----------
+
+QVariantList Workspace::tasks(int line)
+{
+    Tasks::Context ctx;
+    ctx.root = rootPath();
+    ctx.line = qMax(1, line);
+    OpenFile *f = currentFile();
+    if (f && !f->isUntitled() && !f->isDiff()) ctx.file = f->path();
+    m_tasks.clear();
+    const Tasks::Task own = Tasks::forFile(ctx);
+    if (!own.id.isEmpty()) m_tasks << own;
+    QStringList dirs;
+    if (!ctx.root.isEmpty()) dirs << ctx.root;
+    for (GitRepo *r : m_repos->all())
+        if (r->isRepo() && r->root().startsWith(ctx.root + QLatin1Char('/')) && !dirs.contains(r->root()) && dirs.size() < 30) dirs << r->root();
+    QString error;
+    for (const QString &dir : std::as_const(dirs)) m_tasks << Tasks::find(dir, ctx, &error);
+    if (!error.isEmpty()) setNotice(error);
+    std::stable_sort(m_tasks.begin(), m_tasks.end(), [this](const Tasks::Task &a, const Tasks::Task &b) {
+        const auto rank = [this](const Tasks::Task &t) { const int i = m_recentTasks.indexOf(t.id); return i < 0 ? int(m_recentTasks.size()) : i; };
+        return rank(a) < rank(b);
+    });
+    QVariantList out;
+    for (const Tasks::Task &t : std::as_const(m_tasks)) {
+        const QString where = t.dir == ctx.root || t.id.startsWith(QLatin1String("file\n")) ? QString() : relativePath(t.dir);
+        out << QVariantMap{{QStringLiteral("id"), t.id}, {QStringLiteral("name"), t.name}, {QStringLiteral("command"), t.shown},
+                           {QStringLiteral("where"), where}, {QStringLiteral("problem"), t.problem}};
+    }
+    return out;
+}
+
+QString Workspace::lastTask(int line)
+{
+    if (m_recentTasks.isEmpty()) return {};
+    tasks(line);
+    const QString id = m_recentTasks.first();
+    for (const Tasks::Task &t : std::as_const(m_tasks)) if (t.id == id) return id;
+    if (id.startsWith(QLatin1String("file\n"))) {   // that file again, whichever is open now
+        const Tasks::Task t = Tasks::forFile({rootPath(), id.mid(5), 1});
+        if (t.id == id && QFileInfo(id.mid(5)).isFile()) { m_tasks << t; return id; }
+    }
+    return {};
+}
+
+bool Workspace::runTask(const QString &id)
+{
+    const auto it = std::find_if(m_tasks.cbegin(), m_tasks.cend(), [&](const Tasks::Task &t) { return t.id == id; });
+    if (it == m_tasks.cend()) return false;
+    const Tasks::Task t = *it;
+    if (!t.problem.isEmpty()) { setNotice(tr("Can't run \"%1\": %2.").arg(t.name, t.problem)); return false; }
+    if (m_prefs->saveBeforeTask()) {
+        for (OpenFile *f : std::as_const(m_files))   // nobody pressed save, so don't write over someone else's changes
+            if (f->isModified() && !f->isUntitled() && !f->isDiff() && f->differsOnDisk()) {
+                setNotice(tr("Not run: %1 also changed on disk. Save it yourself to overwrite that, or close it.").arg(f->name()));
+                return false;
+            }
+        if (!saveAll()) return false;   // says why
+    }
+    m_recentTasks.removeAll(t.id);
+    m_recentTasks.prepend(t.id);
+    if (m_recentTasks.size() > 20) m_recentTasks.removeLast();
+    m_terminals->runTask(t.slot, {t.name, t.command, t.shown, t.dir, t.env});
+    return true;
+}
+
+bool Workspace::editTasks()
+{
+    if (rootPath().isEmpty()) { setNotice(tr("Open a folder first: its tasks are kept in it.")); return false; }
+    const QString path = rootPath() + QStringLiteral("/.editori/tasks.json");
+    if (!QFileInfo::exists(path)) {
+        static const char example[] =
+            "{\n"
+            "  // Tasks for this folder. Run them with Ctrl+Shift+B, and the last one again with F5.\n"
+            "  // \"dir\" (optional) is where the command runs, starting from this folder.\n"
+            "  // The command can use ${file}, ${relativeFile}, ${fileDirname}, ${fileBasename}, ${lineNumber} and ${workspaceFolder}.\n"
+            "  \"tasks\": [\n"
+            "    { \"name\": \"Hello\", \"command\": \"echo Hello from $PWD\" },\n"
+            "    // { \"name\": \"Start\", \"command\": \"./run.sh ${file}\", \"dir\": \"scripts\", \"env\": { \"DEBUG\": \"1\" } }\n"
+            "  ]\n"
+            "}\n";
+        QFile f(path);
+        if (!QDir().mkpath(QFileInfo(path).path()) || !f.open(QIODevice::WriteOnly | QIODevice::NewOnly)
+            || f.write(example, sizeof example - 1) != qint64(sizeof example - 1)) {
+            setNotice(tr("Couldn't write %1.").arg(relativePath(path)));
+            return false;
+        }
+        f.close();
+        m_tree->refresh(rootPath());
+        diskChanged();
+    }
+    return openFile(path);
+}
+
+QString Workspace::findNamedFile(const QString &path, bool precise) const
+{
+    QStringList dirs;
+    if (!rootPath().isEmpty()) dirs << rootPath();
+    for (GitRepo *r : m_repos->all()) if (r->isRepo() && !dirs.contains(r->root())) dirs << r->root();
+    for (const QString &dir : std::as_const(dirs)) {
+        const QFileInfo fi(dir + QLatin1Char('/') + path);
+        if (fi.isFile()) return QDir::cleanPath(fi.absoluteFilePath());
+    }
+    if (!precise || rootPath().isEmpty()) return {};
+    // Named from some other folder ("../src/main.cpp" from a build folder): the one file with that ending.
+    QString tail = path;
+    while (tail.startsWith(QLatin1String("../")) || tail.startsWith(QLatin1String("./"))) tail = tail.mid(tail.indexOf(QLatin1Char('/')) + 1);
+    if (tail.isEmpty()) return {};
+    QString hit = m_index->onlyFileEnding(tail);
+    if (hit.isEmpty()) return {};
+    hit = rootPath() + QLatin1Char('/') + hit;
+    return QFileInfo(hit).isFile() ? hit : QString();
+}
+
 int Workspace::newTerminal() { return m_terminals->newTerminal(rootPath()); }
 
 QVariantList Workspace::fuzzyFilter(const QStringList &items, const QString &query) const

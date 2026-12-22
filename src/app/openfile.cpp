@@ -231,6 +231,13 @@ bool OpenFile::saveAs(const QString &path, QString *error)
     return true;
 }
 
+bool OpenFile::differsOnDisk() const
+{
+    if (m_path.isEmpty() || m_isImage) return false;
+    QFile f(m_path);
+    return !f.open(QIODevice::ReadOnly) || f.size() != m_lastSaved.size() || f.readAll() != m_lastSaved;
+}
+
 QString OpenFile::reloadFromDisk()
 {
     QFile f(m_path);

@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import Editori.Core
 
-// Bottom panel with terminal tabs. Each tab keeps its own TerminalView.
+// Bottom panel with terminal tabs, each with one or more panes side by side. Every pane keeps its own TerminalView.
 Rectangle {
     id: panel
     readonly property var terms: Workspace.terminals
@@ -15,9 +15,19 @@ Rectangle {
     property bool settled: true   // false while the panel animates or is hidden: no pty resizing
     signal hideRequested()
     signal viewSelected(string view)
+    signal taskRequested()
+    signal fileRequested(string path, int line, int col)   // 1-based, 0 when not known
+    property bool draggingEdge: false
+    property bool hadFocus: false   // the pane being closed had the keyboard
 
     function focusTerminal() { if (currentView) currentView.forceActiveFocus() }
     function newTerminal() { Workspace.newTerminal(); Qt.callLater(focusTerminal) }
+
+    function splitTerminal() {
+        if (terms.count === 0) Workspace.newTerminal()
+        else terms.split(terms.currentIndex)
+        Qt.callLater(focusTerminal)
+    }
 
     radius: Theme.radiusPanel
     color: Theme.panel
@@ -30,7 +40,13 @@ Rectangle {
         target: panel.terms
         // Follow a tab change with focus only if the focus was already in the panel (or was lost
         // because the focused tab closed); never steal it from the editor.
+        function onRowsAboutToBeRemoved() { panel.hadFocus = panel.hadFocus || panel.terminalFocused }
         function onCurrentChanged() {
+            if (panel.hadFocus) {
+                panel.hadFocus = false
+                if (panel.visible) Qt.callLater(panel.focusTerminal)
+                return
+            }
             const f = panel.Window.activeFocusItem
             let inside = !f || f === panel.Window.contentItem
             for (let p = f; p && !inside; p = p.parent) if (p === panel) inside = true
@@ -45,70 +61,45 @@ Rectangle {
         spacing: 6
 
         BottomTabs { current: "terminal"; onSelected: (v) => panel.viewSelected(v) }
-        ListView {
+        Flickable {
             id: tabs
             Layout.fillWidth: true
             Layout.preferredHeight: 34
-            orientation: ListView.Horizontal
-            spacing: 4
-            clip: true
+            contentWidth: tabRow.width
+            contentHeight: height
+            boundsBehavior: Flickable.StopAtBounds
             interactive: false
-            model: panel.terms
-            delegate: Item {
-                id: tab
-                required property int index
-                required property string title
-                readonly property bool current: index === panel.terms.currentIndex
-                readonly property bool hovered: tabMouse.containsMouse || closeMouse.containsMouse
-                width: tabRow.implicitWidth + 24
-                height: 32
-                y: 1
-                Rectangle {
-                    anchors.fill: parent
-                    radius: height / 2
-                    color: tab.current ? Theme.tint(Theme.green, panel.terminalFocused ? 0.16 : 0.09)
-                         : tab.hovered ? Theme.surface : "transparent"
-                    Behavior on color { ColorAnimation { duration: Theme.durFast } }
-                }
-                Row {
-                    id: tabRow
-                    x: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 6
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: tab.title !== "" ? tab.title : "terminal"
-                        color: tab.current ? Theme.green : Theme.muted
-                        font.family: Theme.uiFont
-                        font.pixelSize: 12
-                        font.weight: tab.current ? Font.DemiBold : Font.Medium
-                        elide: Text.ElideRight
-                        width: Math.min(implicitWidth, 200)
-                    }
-                    Rectangle {
-                        width: 18; height: 18
-                        radius: 9
-                        anchors.verticalCenter: parent.verticalCenter
-                        opacity: tab.hovered || tab.current ? 1 : 0
-                        color: closeMouse.containsMouse ? Theme.surfaceHigh : "transparent"
-                        SvgIcon { anchors.centerIn: parent; width: 13; height: 13; path: Icons.close; color: closeMouse.containsMouse ? Theme.fg : Theme.muted }
-                        MouseArea { id: closeMouse; anchors.fill: parent; hoverEnabled: true; onClicked: panel.terms.close(tab.index) }
-                        Tip { text: "Close terminal"; shown: closeMouse.containsMouse }
-                    }
-                }
-                MouseArea {
-                    id: tabMouse
-                    anchors.fill: parent
-                    anchors.rightMargin: 28
-                    hoverEnabled: true
-                    acceptedButtons: Qt.LeftButton | Qt.MiddleButton
-                    onClicked: (m) => {
-                        if (m.button === Qt.MiddleButton) panel.terms.close(tab.index)
-                        else { panel.terms.currentIndex = tab.index; panel.focusTerminal() }
+            clip: true
+            // Keeps the tab in use in sight.
+            function show(item) {
+                if (item.x < contentX) contentX = item.x
+                else if (item.x + item.width > contentX + width) contentX = Math.max(0, item.x + item.width - width)
+            }
+            onContentWidthChanged: contentX = Math.max(0, Math.min(contentX, contentWidth - width))
+            WheelHandler {
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                onWheel: (e) => tabs.contentX = Math.max(0, Math.min(tabs.contentX - e.angleDelta.y / 2 - e.angleDelta.x / 2, tabs.contentWidth - tabs.width))
+            }
+            Row {
+                id: tabRow
+                spacing: 4
+                Repeater {
+                    model: panel.terms
+                    delegate: TerminalTab {
+                        required property bool first   // the tab's first pane stands for it
+                        visible: first
+                        y: 1
+                        terms: panel.terms
+                        focused: panel.terminalFocused
+                        onChosen: { panel.terms.showTab(tab); Qt.callLater(panel.focusTerminal) }
+                        onCurrentChanged: if (current && first) Qt.callLater(tabs.show, this)
+                        onWidthChanged: if (current && first) Qt.callLater(tabs.show, this)
                     }
                 }
             }
         }
+        IconButton { icon: Icons.play; tooltip: "Run a task (Ctrl+Shift+B)"; size: 30; onClicked: panel.taskRequested() }
+        IconButton { visible: panel.terms.canSplit; icon: Icons.split; tooltip: "Split terminal (Ctrl+Shift+5)"; size: 30; onClicked: panel.splitTerminal() }
         IconButton { icon: Icons.plus; tooltip: "New terminal (Ctrl+Shift+`)"; size: 30; onClicked: panel.newTerminal() }
         IconButton { icon: Icons.chevron; iconRotation: 90; tooltip: "Hide terminal (Ctrl+`)"; size: 30; onClicked: panel.hideRequested() }
     }
@@ -122,20 +113,50 @@ Rectangle {
                 id: holder
                 required property int index
                 required property var session
+                required property int tab
+                required property int panes
+                required property real offset
+                required property real share
+                readonly property bool last: offset + share > 0.999
                 property alias view: tv
-                anchors.fill: parent
-                visible: index === panel.terms.currentIndex
+                x: Math.round(parent.width * offset)
+                width: Math.round(parent.width * (offset + share)) - x
+                height: parent.height
+                visible: tab === panel.terms.currentTab
+                clip: true
                 TerminalView {
                     id: tv
                     anchors.fill: parent
                     anchors.rightMargin: 12
                     session: holder.session
-                    autoResize: panel.settled
+                    autoResize: panel.settled && !panel.draggingEdge
                     baseFontSize: Prefs.terminalFontSize
                     scrollSpeed: Prefs.scrollSpeed
                     cursorColor: Theme.blue
                     selectionColor: Theme.selection
+                    linkColor: Theme.cyan
+                    inSplit: holder.panes > 1
+                    opacity: holder.panes > 1 && holder.index !== panel.terms.currentIndex ? 0.62 : 1
+                    Behavior on opacity { NumberAnimation { duration: Theme.durFast } }
+                    onActiveFocusChanged: if (activeFocus) panel.terms.currentIndex = holder.index
+                    onPaneRequested: (step) => { panel.terms.movePane(step); Qt.callLater(panel.focusTerminal) }
+                    onFileRequested: (path, line, col) => panel.fileRequested(path, line, col)
+                    onUrlRequested: (url) => Qt.openUrlExternally(url)
                 }
+                Item {   // the tooltip hangs from the link itself
+                    x: tv.linkRect.x; y: tv.linkRect.y
+                    width: tv.linkRect.width; height: tv.linkRect.height
+                    Tip { text: tv.linkHint; shown: tv.linkHint !== ""; delay: 700; y: -height - 4 }
+                }
+                IconButton {
+                    visible: holder.panes > 1 && paneHover.hovered
+                    anchors { right: parent.right; top: parent.top; rightMargin: 14; topMargin: 2 }
+                    size: 24
+                    icon: Icons.close
+                    tooltip: "Close this pane"
+                    onClicked: panel.terms.close(holder.index)
+                }
+                HoverHandler { id: paneHover }
                 // Scrollback indicator
                 Rectangle {
                     visible: tv.scrollbackLines > 0
@@ -147,6 +168,39 @@ Rectangle {
                     readonly property real total: tv.scrollbackLines + 1
                     height: Math.max(24, parent.height / Math.max(1, total / 6))
                     y: (parent.height - height) * (1 - tv.scrollOffset / Math.max(1, tv.scrollbackLines))
+                }
+            }
+        }
+        // Drag handles between panes
+        Repeater {
+            model: panel.terms
+            delegate: MouseArea {
+                id: edge
+                required property int index
+                required property int tab
+                required property real offset
+                required property real share
+                visible: tab === panel.terms.currentTab && offset + share < 0.999
+                x: Math.round(parent.width * (offset + share)) - 5
+                width: 10
+                height: parent.height
+                hoverEnabled: true
+                cursorShape: Qt.SplitHCursor
+                property real startX
+                property real startShare
+                onPressed: (m) => { startX = mapToItem(null, m.x, 0).x; startShare = share; panel.draggingEdge = true }
+                onPositionChanged: (m) => {
+                    if (pressed) panel.terms.moveEdge(index, startShare + (mapToItem(null, m.x, 0).x - startX) / parent.width - share)
+                }
+                onReleased: panel.draggingEdge = false
+                onCanceled: panel.draggingEdge = false
+                Component.onDestruction: if (pressed) panel.draggingEdge = false
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: edge.containsMouse || edge.pressed ? 3 : 1
+                    height: parent.height - 12
+                    radius: 1.5
+                    color: edge.containsMouse || edge.pressed ? Theme.blue : Theme.surfaceHigh
                 }
             }
         }

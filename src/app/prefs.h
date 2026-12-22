@@ -16,6 +16,7 @@ class Prefs : public QObject {
     Q_PROPERTY(QString indent READ indent WRITE setIndent NOTIFY indentChanged)
     Q_PROPERTY(bool autoClose READ autoClose WRITE setAutoClose NOTIFY autoCloseChanged)
     Q_PROPERTY(bool formatOnSave READ formatOnSave WRITE setFormatOnSave NOTIFY formatOnSaveChanged)
+    Q_PROPERTY(bool saveBeforeTask READ saveBeforeTask WRITE setSaveBeforeTask NOTIFY saveBeforeTaskChanged)
     Q_PROPERTY(bool languageServers READ languageServers WRITE setLanguageServers NOTIFY languageServersChanged)
     Q_PROPERTY(bool restoreSession READ restoreSession WRITE setRestoreSession NOTIFY restoreSessionChanged)
     Q_PROPERTY(double terminalFontSize READ terminalFontSize WRITE setTerminalFontSize NOTIFY terminalFontSizeChanged)
@@ -45,6 +46,8 @@ public:
     void setAutoClose(bool v);
     bool formatOnSave() const { return m_formatOnSave; }
     void setFormatOnSave(bool v);
+    bool saveBeforeTask() const { return m_saveBeforeTask; }
+    void setSaveBeforeTask(bool v);
     bool languageServers() const { return m_languageServers; }
     void setLanguageServers(bool v);
     bool restoreSession() const { return m_restoreSession; }
@@ -65,6 +68,7 @@ signals:
     void indentChanged();
     void autoCloseChanged();
     void formatOnSaveChanged();
+    void saveBeforeTaskChanged();
     void languageServersChanged();
     void restoreSessionChanged();
     void terminalFontSizeChanged();
@@ -81,6 +85,7 @@ private:
     QString m_indent = QStringLiteral("auto");
     bool m_autoClose = true;
     bool m_formatOnSave = false;
+    bool m_saveBeforeTask = true;
     bool m_languageServers = true;
     bool m_restoreSession = true;
     double m_terminalFontSize = 10.5;

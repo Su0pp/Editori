@@ -221,6 +221,13 @@ Item {
                     ValueSlider { from: 7; to: 20; stepSize: 0.5; value: Prefs.terminalFontSize; valueText: value + " pt"; onMoved: (v) => Prefs.terminalFontSize = v }
                 }
                 Setting {
+                    icon: Icons.play
+                    title: "Save files before running a task"
+                    subtitle: "All open files with unsaved changes"
+                    onClicked: Prefs.saveBeforeTask = !Prefs.saveBeforeTask
+                    ToggleSwitch { checked: Prefs.saveBeforeTask; onToggled: Prefs.saveBeforeTask = !Prefs.saveBeforeTask }
+                }
+                Setting {
                     last: true
                     icon: Icons.terminal
                     title: "Shell"

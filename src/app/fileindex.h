@@ -1,4 +1,5 @@
 #pragma once
+#include <QMultiHash>
 #include <QObject>
 #include <QStringList>
 #include <QVariantList>
@@ -17,6 +18,8 @@ public:
     bool isReady() const { return m_ready; }
     int count() const { return m_files.size(); }
     QStringList files() const { return m_files; }
+    // The one file whose path ends with these parts ("src/main.cpp"). Empty if there's none, or several.
+    QString onlyFileEnding(const QString &tail) const;
 
     Q_INVOKABLE void refresh();
     // Async: emits results(query, list) where each entry has path, rel, nameHtml, dirHtml.
@@ -36,6 +39,9 @@ private:
 
     QString m_root;
     QStringList m_files;
+    mutable QMultiHash<QString, int> m_byName;   // file name -> index in m_files, made when first needed
+    mutable int m_byNameFor = -1;
+    int m_filesRevision = 0;
     QStringList m_recent;  // relative paths, most recent first
     bool m_ready = false;
     int m_scanGen = 0;

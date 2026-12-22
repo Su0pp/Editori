@@ -85,6 +85,7 @@ TerminalSession::TerminalSession(QObject *parent) : QObject(parent)
     connect(m_pty, &Pty::finished, this, [this](int code) {
         m_running = false;
         m_exitCode = code;
+        if (m_isTask) taskEnded();
         emit runningChanged();
         emit finished();
     });
@@ -109,7 +110,7 @@ TerminalSession::~TerminalSession()
     vterm_free(m_vt);
 }
 
-bool TerminalSession::start(const QString &program, const QStringList &args, const QString &cwd)
+bool TerminalSession::start(const QString &program, const QStringList &args, const QString &cwd, const QMap<QString, QString> &extraEnv)
 {
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert(QStringLiteral("TERM"), QStringLiteral("xterm-256color"));
@@ -117,6 +118,7 @@ bool TerminalSession::start(const QString &program, const QStringList &args, con
     env.insert(QStringLiteral("TERM_PROGRAM"), QStringLiteral("Editori"));
     env.remove(QStringLiteral("COLUMNS"));
     env.remove(QStringLiteral("LINES"));
+    for (auto it = extraEnv.begin(); it != extraEnv.end(); ++it) env.insert(it.key(), it.value());
     if (!m_pty->start(program, args, cwd, m_cols, m_rows, env.toStringList())) return false;
     m_running = true;
     emit runningChanged();
@@ -140,6 +142,114 @@ bool TerminalSession::startShell(const QString &cwd, const QString &command)
     m_title = QFileInfo(shell).fileName();
     emit titleChanged();
     return start(shell, {QStringLiteral("-l")}, dir);
+}
+
+// ---------- tasks ----------
+
+bool TerminalSession::startTask(const Task &task)
+{
+    if (m_running) return false;
+    m_task = task;
+    m_isTask = true;
+    m_stopping = m_again = false;
+    if (m_title != task.title) { m_title = task.title; emit titleChanged(); }
+    QString shell = qEnvironmentVariable("SHELL");
+    // Commands are written for an sh-like shell; fish and others read quotes and variables their own way.
+    static const QStringList known = {QStringLiteral("sh"), QStringLiteral("bash"), QStringLiteral("zsh"),
+                                      QStringLiteral("dash"), QStringLiteral("ksh")};
+    if (!known.contains(QFileInfo(shell).fileName()) || !QFileInfo(shell).isExecutable()) {
+        shell = QStandardPaths::findExecutable(QStringLiteral("bash"));
+        if (shell.isEmpty()) shell = QStringLiteral("/bin/sh");
+    }
+    onTaskMessage(QStringLiteral("> ") + (task.shown.isEmpty() ? task.command : task.shown), "34");
+    if (!QFileInfo(task.cwd).isDir()) {   // never run it somewhere else instead
+        onTaskMessage(QStringLiteral("The folder %1 doesn't exist.").arg(task.cwd), "31");
+        m_exitCode = -1;
+        emit runningChanged();
+        return false;
+    }
+    return start(shell, {QStringLiteral("-l"), QStringLiteral("-c"), task.command}, task.cwd, task.env);
+}
+
+void TerminalSession::restartTask()
+{
+    if (!m_isTask) return;
+    if (!m_running) { startTask(m_task); return; }
+    stopTask();
+    m_again = true;
+}
+
+void TerminalSession::stopTask()
+{
+    if (!m_isTask || !m_running) return;
+    m_stopping = true;
+    m_again = false;
+    m_pty->stop();
+}
+
+QString TerminalSession::taskState() const
+{
+    if (!m_isTask) return {};
+    if (m_running) return QStringLiteral("running");
+    if (m_stopping) return QStringLiteral("stopped");
+    return m_exitCode == 0 ? QStringLiteral("ok") : QStringLiteral("failed");
+}
+
+// Writes a line of our own, in a terminal the program may have left in any state.
+void TerminalSession::onTaskMessage(const QString &text, const char *color)
+{
+    onData("\x18");      // ends an escape sequence that was cut short
+    if (m_altScreen) onData("\x1b[?1049l");   // only then: it also puts the cursor back where it was saved
+    // Plain letters, no insert mode, lines wrap, and the whole screen scrolls (which moves the cursor).
+    QPoint at = m_cursor;
+    for (int y = m_rows - 1; y > at.y(); --y)   // below what's there, wherever the cursor was left
+        if (!lineText(y).isEmpty()) { at = QPoint(1, y); break; }
+    onData("\x1b(B\x0f\x1b[4l\x1b[?7h\x1b[?6l\x1b[r\x1b[" + QByteArray::number(at.y() + 1) + ';' + QByteArray::number(at.x() + 1) + 'H');
+    onData("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?2004l\x1b[?1l\x1b[?25h\x1b[0m");
+    QString shown = text;
+    for (QChar &c : shown) if (c.unicode() < 0x20 || (c.unicode() >= 0x7f && c.unicode() < 0xa0)) c = QLatin1Char(' ');
+    onData((m_cursor.x() > 0 ? QByteArray("\r\n") : QByteArray()) + "\x1b[" + color + "m" + shown.toUtf8() + "\x1b[0m\r\n");
+}
+
+void TerminalSession::taskEnded()
+{
+    if (m_again) {
+        QMetaObject::invokeMethod(this, [this] { if (m_again) startTask(m_task); }, Qt::QueuedConnection);
+        return;
+    }
+    if (m_stopping) onTaskMessage(QStringLiteral("Stopped. Press Enter to close."), "33");
+    else if (m_exitCode == 0) onTaskMessage(QStringLiteral("Done. Press Enter to close."), "32");
+    else onTaskMessage(QStringLiteral("Failed with exit code %1. Press Enter to close.").arg(m_exitCode), "31");
+}
+
+// ---------- files named in the output ----------
+
+QStringList TerminalSession::workingDirs() const
+{
+    QStringList dirs = m_pty->workingDirs();
+    if (m_isTask && !dirs.contains(m_task.cwd)) dirs << m_task.cwd;
+    return dirs;
+}
+
+QString TerminalSession::resolveFile(const QString &path, bool precise) const
+{
+    if (path.isEmpty() || path.contains(QChar(0))) return {};
+    const auto file = [](const QString &p) {
+        const QFileInfo fi(p);
+        return fi.isFile() ? QDir::cleanPath(fi.absoluteFilePath()) : QString();
+    };
+    if (path.startsWith(QLatin1Char('/'))) return file(path);
+    if (path.startsWith(QLatin1String("~/"))) return file(QDir::homePath() + path.mid(1));
+    // git's a/ and b/ in front of names
+    const bool prefixed = path.startsWith(QLatin1String("a/")) || path.startsWith(QLatin1String("b/"));
+    for (const QString &dir : workingDirs()) {
+        QString hit = file(dir + QLatin1Char('/') + path);
+        if (hit.isEmpty() && prefixed) hit = file(dir + path.mid(1));
+        if (!hit.isEmpty()) return hit;
+    }
+    QString hit = m_resolver ? m_resolver(path, precise) : QString();
+    if (hit.isEmpty() && prefixed && m_resolver) hit = m_resolver(path.mid(2), precise);
+    return hit;
 }
 
 void TerminalSession::terminate() { m_pty->kill(); }
@@ -194,7 +304,7 @@ void TerminalSession::onTitle(const QString &fragment, bool initial, bool final)
 {
     if (initial) m_titleBuf.clear();
     m_titleBuf += fragment;
-    if (final && m_titleBuf != m_title) {
+    if (final && !m_isTask && m_titleBuf != m_title) {   // a task keeps its own name
         m_title = m_titleBuf;
         emit titleChanged();
     }
@@ -236,6 +346,12 @@ TerminalSession::Cell TerminalSession::cell(int row, int col) const
     if (row >= m_rows || col >= m_cols || !vterm_screen_get_cell(m_screen, VTermPos{row, col}, &c))
         return Cell{QString(), defaultForeground(), defaultBackground()};
     return convert(c);
+}
+
+bool TerminalSession::cutOff(int row) const
+{
+    const int i = int(m_scrollback.size()) + row;
+    return row < 0 && i >= 0 && m_scrollback.at(size_t(i)).size() > m_cols;
 }
 
 QString TerminalSession::lineText(int row) const
@@ -316,6 +432,10 @@ void TerminalSession::paste(const QString &text)
 
 void TerminalSession::sendKey(int key, Qt::KeyboardModifiers qmods, const QString &text)
 {
+    if (m_isTask && !m_running) {
+        if (!m_again && (key == Qt::Key_Return || key == Qt::Key_Enter)) emit closeRequested();
+        return;
+    }
     const VTermModifier mods = toMods(qmods);
     VTermKey vk = VTERM_KEY_NONE;
     switch (key) {
