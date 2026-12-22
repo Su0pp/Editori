@@ -1,4 +1,5 @@
 #include "openfile.h"
+#include "textsearch.h"
 #include "document.h"
 #include "highlighter.h"
 #include "gitgutter.h"
@@ -8,6 +9,7 @@
 #include "indent.h"
 #include <QDir>
 #include <QFile>
+#include <QCryptographicHash>
 #include <QFileInfo>
 #include <QImageReader>
 #include <QSaveFile>
@@ -22,6 +24,7 @@ OpenFile::OpenFile(QObject *parent)
     m_diagnostics->setDocument(m_doc);
     m_gutter->setDocumentObject(m_doc);
     connect(m_doc, &Document::modifiedChanged, this, &OpenFile::modifiedChanged);
+    connect(m_doc, &Document::contentsChanged, this, [this] { ++m_revision; });
     connect(m_doc, &Document::indentChanged, this, &OpenFile::indentChanged);
     connect(m_hl, &Highlighter::definitionChanged, this, &OpenFile::languageChanged);
     connect(m_hl, &Highlighter::definitionChanged, this, [this] { if (!m_indentPref.isEmpty()) applyIndent(m_indentPref); });
@@ -126,9 +129,9 @@ void OpenFile::watch()
     if (!m_path.isEmpty() && QFileInfo::exists(m_path)) m_watcher.addPath(m_path);
 }
 
-bool OpenFile::decode(const QByteArray &data, const QString &name, QString *text, bool *bom, QString *error)
+bool OpenFile::decode(const QByteArray &data, const QString &name, QString *text, bool *bom, QString *error, bool anything)
 {
-    if (data.left(8192).contains('\0')) {
+    if (!anything && data.left(8192).contains('\0')) {
         *error = tr("%1 looks like a binary file, so Editori won't open it as text.").arg(name);
         return false;
     }
@@ -192,6 +195,8 @@ bool OpenFile::load(const QString &path, QString *error)
     m_path = path;
     m_bom = bom;
     m_lastSaved = data;
+    m_savedHash.clear();
+    m_stale = false;
     m_hl->setDefinitionForFile(path);
     m_doc->setText(text);
     m_conflicts->refresh();
@@ -213,6 +218,8 @@ bool OpenFile::save(QString *error)
         return false;
     }
     m_lastSaved = data;
+    m_savedHash.clear();
+    m_stale = false;
     m_doc->markSaved();
     watch();
     emit modifiedChanged();
@@ -231,9 +238,66 @@ bool OpenFile::saveAs(const QString &path, QString *error)
     return true;
 }
 
+QByteArray OpenFile::savedHash() const
+{
+    if (m_savedHash.isEmpty()) m_savedHash = QCryptographicHash::hash(m_lastSaved, QCryptographicHash::Sha1).toHex();
+    return m_savedHash;
+}
+
+bool OpenFile::restoreUnsaved(const QByteArray &bytes, bool stale)
+{
+    QString text, error;
+    bool bom = false;
+    if (!decode(bytes, name(), &text, &bom, &error, true)) return false;
+    text.replace(QLatin1String("\r\n"), QLatin1String("\n"));
+    // As one edit of the lines that differ, so that undoing it gives the file as it is on disk.
+    const QStringList now = text.split(QLatin1Char('\n'));
+    const int n = m_doc->lineCount();
+    int top = 0, bottom = 0;
+    while (top < n && top < now.size() && m_doc->line(top) == now.at(top)) ++top;
+    if (top == n && n == now.size()) return true;   // nothing to restore
+    while (bottom < n - top && bottom < now.size() - top && m_doc->line(n - 1 - bottom) == now.at(now.size() - 1 - bottom)) ++bottom;
+    QStringList middle = now.mid(top, now.size() - top - bottom);
+    TextRange r;
+    if (n - top - bottom > 0 && !middle.isEmpty()) {
+        r.a = {top, 0};
+        r.b = {n - 1 - bottom, int(m_doc->line(n - 1 - bottom).size())};
+        m_doc->replaceRanges({r}, {middle.join(QLatin1Char('\n'))});
+    } else if (bottom > 0) {   // whole lines came or went above some that stay
+        r.a = {top, 0};
+        r.b = {n - bottom, 0};
+        m_doc->replaceRanges({r}, {middle.isEmpty() ? QString() : middle.join(QLatin1Char('\n')) + QLatin1Char('\n')});
+    } else {                   // the same at the end
+        r.a = {top - 1, int(m_doc->line(top - 1).size())};
+        r.b = m_doc->buffer().endPos();
+        m_doc->replaceRanges({r}, {middle.isEmpty() ? QString() : QLatin1Char('\n') + middle.join(QLatin1Char('\n'))});
+    }
+    m_doc->setCursor({0, 0});
+    m_stale = stale;
+    return true;
+}
+
+bool OpenFile::recover(const QString &path, const QByteArray &bytes)
+{
+    QString text, error;
+    bool bom = false;
+    if (!decode(bytes, path, &text, &bom, &error, true)) return false;
+    m_path = path;
+    m_bom = bom;
+    m_stale = !path.isEmpty();
+    if (!path.isEmpty()) m_hl->setDefinitionForFile(path);
+    m_doc->setText(text);
+    m_doc->markUnsaved();
+    m_conflicts->refresh();
+    watch();
+    emit identityChanged();
+    return true;
+}
+
 bool OpenFile::differsOnDisk() const
 {
     if (m_path.isEmpty() || m_isImage) return false;
+    if (m_stale) return true;
     QFile f(m_path);
     return !f.open(QIODevice::ReadOnly) || f.size() != m_lastSaved.size() || f.readAll() != m_lastSaved;
 }
@@ -256,6 +320,8 @@ QString OpenFile::reloadFromDisk()
     const TextPos keep = m_doc->primary().pos;
     m_bom = bom;
     m_lastSaved = data;
+    m_savedHash.clear();
+    m_stale = false;
     m_doc->setText(text);
     if (!m_indentPref.isEmpty()) applyIndent(m_indentPref);
     m_doc->setCursor(keep);

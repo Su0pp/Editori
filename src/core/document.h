@@ -5,6 +5,7 @@
 #include "textbuffer.h"
 
 struct TextRange;
+class SnippetRun;
 
 struct Cursor {
     TextPos pos;          // caret
@@ -83,10 +84,13 @@ public:
     void redo();
     bool isModified() const { return m_undoPos != m_savedPos; }
     void markSaved();
+    void markUnsaved();   // the text isn't what's on disk, and no undoing makes it so
 
     // The view whose cursors currently live in this document (others keep their own).
     bool isReadOnly() const { return m_readOnly; }
     void setReadOnly(bool ro) { m_readOnly = ro; }
+
+    SnippetRun *snippetRun() const { return m_snippetRun; }   // the snippet being filled in
 
     QObject *cursorOwner() const { return m_cursorOwner; }
     void setCursorOwner(QObject *o) { m_cursorOwner = o; }
@@ -139,4 +143,5 @@ protected:
     bool m_autoClose = true;
     QObject *m_cursorOwner = nullptr;
     bool m_readOnly = false;
+    SnippetRun *m_snippetRun;
 };

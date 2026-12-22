@@ -1,0 +1,47 @@
+{
+	"Page": {
+		"prefix": "html",
+		"body": [
+			"<!DOCTYPE html>",
+			"<html lang=\"${1:en}\">",
+			"<head>",
+			"\t<meta charset=\"utf-8\">",
+			"\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+			"\t<title>${2:Title}</title>",
+			"</head>",
+			"<body>",
+			"\t$0",
+			"</body>",
+			"</html>"
+		],
+		"description": "New page"
+	},
+	"Link": {
+		"prefix": "link",
+		"body": [
+			"<a href=\"${1:#}\">${0:text}</a>"
+		],
+		"description": "Link"
+	},
+	"Stylesheet": {
+		"prefix": "css",
+		"body": [
+			"<link rel=\"stylesheet\" href=\"${1:style.css}\">"
+		],
+		"description": "Stylesheet"
+	},
+	"Script": {
+		"prefix": "script",
+		"body": [
+			"<script src=\"${1:script.js}\"></script>"
+		],
+		"description": "Script"
+	},
+	"Image": {
+		"prefix": "img",
+		"body": [
+			"<img src=\"${1:image.png}\" alt=\"${2}\">"
+		],
+		"description": "Image"
+	}
+}

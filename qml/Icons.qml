@@ -44,6 +44,7 @@ QtObject {
     readonly property string error: "M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zM9.2 7.8a1 1 0 0 0-1.4 1.4l2.8 2.8-2.8 2.8a1 1 0 1 0 1.4 1.4l2.8-2.8 2.8 2.8a1 1 0 0 0 1.4-1.4L13.4 12l2.8-2.8a1 1 0 0 0-1.4-1.4L12 10.6z"
     readonly property string warningTriangle: "M10.3 3.9a2 2 0 0 1 3.4 0l7.9 13.1a2 2 0 0 1-1.7 3H4.1a2 2 0 0 1-1.7-3zM12 8.2a1.1 1.1 0 0 0-1.1 1.1v3.6a1.1 1.1 0 0 0 2.2 0V9.300a1.1 1.1 0 0 0-1.1-1.1zm0 6.900a1.250 1.250 0 1 0 0 2.500 1.250 1.250 0 0 0 0-2.500z"
     readonly property string info: "M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm0 8.300a1.200 1.200 0 0 0-1.200 1.200v4.900a1.200 1.200 0 0 0 2.400 0v-4.900a1.200 1.200 0 0 0-1.200-1.200zm0-4.100a1.350 1.350 0 1 0 0 2.700 1.350 1.350 0 0 0 0-2.700z"
+    readonly property string keyboard: "M4 5.5h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2zM5.5 8.5v2h2v-2zM9.2 8.5v2h2v-2zM12.9 8.5v2h2v-2zM16.6 8.5v2h2v-2zM5.5 12v2h2v-2zM16.6 12v2h2v-2zM9 13.6v2h6v-2z"
     readonly property string play: "M8 5.1a1 1 0 0 1 1.53-.85l11 6.9a1 1 0 0 1 0 1.7l-11 6.9A1 1 0 0 1 8 18.9z"
     readonly property string stop: "M8 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"
     readonly property string save: "M5 3h11.17c.53 0 1.04.21 1.41.59l2.83 2.83c.38.37.59.88.59 1.41V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm2 2v4h8V5zm5 8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"

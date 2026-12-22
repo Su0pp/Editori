@@ -13,6 +13,7 @@
 #include "terminalview.h"
 #include "minimap.h"
 #include "prefs.h"
+#include "keymap.h"
 #include "colorscheme.h"
 #include <QFileInfo>
 #include <QFontDatabase>
@@ -35,6 +36,7 @@ int main(int argc, char *argv[])
     auto *workspace = new Workspace(&app);
     qmlRegisterSingletonInstance("Editori.Core", 1, 0, "Prefs", workspace->prefs());
     qmlRegisterSingletonInstance("Editori.Core", 1, 0, "ColorScheme", workspace->colorScheme());
+    qmlRegisterSingletonInstance("Editori.Core", 1, 0, "KeyMap", new KeyMap(workspace));
     qmlRegisterSingletonInstance("Editori.Core", 1, 0, "Workspace", workspace);
 
     const QStringList args = app.arguments();

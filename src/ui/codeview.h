@@ -49,6 +49,8 @@ class CodeView : public QQuickPaintedItem {
     Q_PROPERTY(QObject *gitGutter READ gitGutter WRITE setGitGutter NOTIFY gitGutterChanged)
     Q_PROPERTY(QObject *diagnostics READ diagnostics WRITE setDiagnostics NOTIFY diagnosticsChanged)
     // While a completion list is showing, its navigation keys go to popupKey() instead of the text.
+    // Off: keys for commands (undo, comment, move line…) are left to the window, where they can be changed.
+    Q_PROPERTY(bool commandKeys MEMBER m_commandKeys)
     Q_PROPERTY(bool popupOpen MEMBER m_popupOpen NOTIFY popupOpenChanged)
     Q_PROPERTY(QObject *conflicts READ conflicts WRITE setConflicts NOTIFY conflictsChanged)
     Q_PROPERTY(int hoveredLine READ hoveredLine NOTIFY hoveredLineChanged)   // under the pointer, or -1
@@ -204,6 +206,7 @@ private:
     QPointer<Conflicts> m_conflicts;
     int m_hoveredLine = -1;
     bool m_popupOpen = false;
+    bool m_commandKeys = true;
     QTimer m_hoverTimer;
     QPointF m_hoverPt;
     QRectF m_hoverRect;           // word a hover was announced for

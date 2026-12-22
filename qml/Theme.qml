@@ -72,6 +72,7 @@ QtObject {
         case "field": case "property": return teal
         case "variable": case "value": return cyan
         case "constant": return orange
+        case "snippet": return red
         case "module": case "file": case "folder": return green
         }
         return muted

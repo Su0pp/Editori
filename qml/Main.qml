@@ -29,6 +29,7 @@ ApplicationWindow {
 
     function focusActive() {
         if (settings.open) settings.forceActiveFocus()
+        else if (shortcutsPage.open) shortcutsPage.takeFocus()
         else if (activePanel && !sidebar.typing) activePanel.focusEditor()
     }
 
@@ -219,10 +220,11 @@ ApplicationWindow {
     }
 
     // ----- session -----
-    function saveSession() {
+    // Whether everything unsaved is stored with it.
+    function saveSession(keepUnsaved, ticking) {
         const views = []
         for (let i = 0; i < groupRepeater.count; ++i) views.push(groupRepeater.itemAt(i) ? groupRepeater.itemAt(i).viewStates() : [])
-        Workspace.saveSession(views, { sidebarShown: sidebarShown, sidebarWidth: sidebarWidth, terminalHeight: bottomHeight, ratios: groupRatios, recentTasks: Workspace.recentTasks() })
+        return Workspace.saveSession(views, { sidebarShown: sidebarShown, sidebarWidth: sidebarWidth, terminalHeight: bottomHeight, ratios: groupRatios, recentTasks: Workspace.recentTasks() }, keepUnsaved, ticking === true)
     }
     function applySessionUi() {
         const ui = Workspace.sessionUi()
@@ -232,13 +234,23 @@ ApplicationWindow {
         Workspace.setRecentTasks(ui.recentTasks || [])
         if (ui.ratios && ui.ratios.length === 3 && ui.ratios.every(r => r > 0)) groupRatios = [ui.ratios[0], ui.ratios[1], ui.ratios[2]]
     }
-    function openFolder(url) { saveSession(); Workspace.switchFolder(url.toString()) }
-    Timer { interval: 20000; repeat: true; running: true; onTriggered: win.saveSession() }   // in case the session ends without a goodbye
+    function openFolder(url) { const kept = saveSession(true); Workspace.switchFolder(url.toString(), kept) }
+    Timer { interval: 10000; repeat: true; running: true; onTriggered: win.saveSession(true, true) }   // in case the session ends without a goodbye
 
     Binding { target: Theme; property: "pal"; value: ColorScheme.colors }
     Binding { target: ColorScheme; property: "mode"; value: Prefs.colorMode }
     Binding { target: ColorScheme; property: "screenName"; value: win.screen ? win.screen.name : "" }
 
+    function pickSnippet() {
+        const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+        const list = Workspace.snippetList().map((s, i) => ({ label: s.prefix !== "" ? s.prefix : s.name, note: esc(s.detail), run: () => { Workspace.insertSnippet(i); focusActive() } }))
+        if (list.length === 0) Workspace.setNotice("There are no snippets for this kind of file yet. “Snippets: Edit Snippets for This Language” starts some.")
+        else quickOpen.openOptions("Insert a snippet", list, Icons.box)
+    }
+    function newSnippet() {
+        if (!activeView || !activeView.selectedLines().any) { Workspace.setNotice("Select the text for the snippet first."); return }
+        quickOpen.openPrompt("Word to type for this snippet", (t) => t === "" ? "Type a word" : "Save the selection as", (t) => Workspace.saveSnippet(t))
+    }
     function pickIndent() {
         const f = Workspace.currentFile
         if (!f || f.isDiff) return
@@ -258,8 +270,10 @@ ApplicationWindow {
     onActiveChanged: if (active) Workspace.refreshFromDisk()   // pick up changes made outside Editori
 
     onClosing: (close) => {
+        if (closeConfirmed) { saveSession(false); return }
+        if (saveSession(true)) return   // unsaved work is kept, and is here again next time
         const mods = Workspace.modifiedFiles()
-        if (closeConfirmed || mods.length === 0) { saveSession(); return }
+        if (mods.length === 0) return
         close.accepted = false
         unsaved.fileCount = mods.length
         unsaved.fileName = mods[0].name
@@ -269,148 +283,152 @@ ApplicationWindow {
     }
 
     // ----- commands (palette + shortcuts) -----
+    // `where` says when its keys work: always; all: unless the settings are open; app: nor in the terminal, whose
+    // programs want most keys; editor: only while writing; terminal: only in there; notShell: app, and in a task that
+    // has ended. `when` is one more condition for the keys; `pressed` replaces run when they differ.
     readonly property var commands: [
-        { title: "Go to File…", keys: "Ctrl+P", run: () => quickOpen.openWith("") },
-        { title: "Go to Line…", keys: "Ctrl+G", run: () => quickOpen.openWith(":") },
-        { title: "Find", keys: "Ctrl+F", run: () => { if (activePanel) activePanel.openFind(false) } },
-        { title: "Replace", keys: "Ctrl+H", run: () => { if (activePanel) activePanel.openFind(true) } },
-        { title: "Find Next", keys: "F3", run: () => { if (activePanel) activePanel.findNext() } },
-        { title: "Find Previous", keys: "Shift+F3", run: () => { if (activePanel) activePanel.findPrevious() } },
-        { title: "Search: Find in Files", keys: "Ctrl+Shift+F", run: () => findInFiles() },
-        { title: "View: Show Files", keys: "Ctrl+Shift+E", run: () => { win.sidebarShown = true; sidebar.showFiles() } },
-        { title: "Terminal: Toggle Terminal", keys: "Ctrl+` / Ctrl+Ö", run: () => toggleTerminal() },
-        { title: "Terminal: New Terminal", keys: "Ctrl+Shift+` / Ctrl+Shift+Ö", run: () => newTerminal() },
-        { title: "Terminal: Split Terminal", keys: "Ctrl+Shift+5", run: () => splitTerminal() },
-        { title: "Terminal: Kill Active Terminal", keys: "", run: () => { const t = Workspace.terminals; if (t.currentIndex >= 0) t.close(t.currentIndex) } },
-        { title: "Tasks: Run Task…", keys: "Ctrl+Shift+B", run: () => pickTask() },
-        { title: "Tasks: Run Last Task Again", keys: "F5", run: () => runLastTask() },
-        { title: "Tasks: Edit Tasks", keys: "", run: () => editTasks() },
-        { title: "View: Show Source Control", keys: "Ctrl+Shift+G", run: () => showGit() },
-        { title: "Git: Commit", keys: "", run: () => showGit() },
-        { title: "Git: Open Changes (current file)", keys: "", run: () => openCurrentChanges() },
-        { title: "Git: Stage All Changes", keys: "", run: () => Workspace.git.stageAll() },
-        { title: "Git: Unstage All Changes", keys: "", run: () => Workspace.git.unstageAll() },
-        { title: "Git: Checkout to… / Create Branch…", keys: "", run: () => quickOpen.openBranches() },
-        { title: "Git: Pull", keys: "", run: () => Workspace.git.pull() },
-        { title: "Git: Push", keys: "", run: () => Workspace.git.push() },
-        { title: "Git: Refresh", keys: "", run: () => Workspace.git.refresh() },
-        { title: "Git: Fetch", keys: "", run: () => Workspace.git.fetch() },
-        { title: "Git: Merge Branch…", keys: "", run: () => quickOpen.openBranches(true) },
-        { title: "Git: Stage Selected Lines", keys: "", run: () => lines("stage") },
-        { title: "Git: Unstage Selected Lines", keys: "", run: () => lines("unstage") },
-        { title: "Git: Discard Selected Lines", keys: "", run: () => lines("discard") },
-        { title: "Git: Amend Last Commit", keys: "", run: () => { showGit(); sidebar.gitPane.amend(Workspace.git) } },
-        { title: "Git: Undo Last Commit", keys: "", run: () => { showGit(); sidebar.gitPane.undoCommit(Workspace.git) } },
-        { title: "Git: Stash All Changes…", keys: "", run: () => stashChanges() },
-        { title: "Git: Show History", keys: "", run: () => showHistory("") },
-        { title: "Git: Show File History", keys: "", run: () => { const f = Workspace.currentFile; if (f && !f.isUntitled) showHistory(f.path) } },
-        { title: "Git: Show This Line's Commit", keys: "", run: () => showLineCommit() },
-        { title: "Git: Go to Next Conflict", keys: "", run: () => nextConflict() },
-        { title: "Git: Toggle Who Changed This Line", keys: "", run: () => Prefs.blame = !Prefs.blame },
-        { title: "File: New File", keys: "Ctrl+N", run: () => Workspace.newFile() },
-        { title: "File: Open Folder…", keys: "Ctrl+O", run: () => pickFolder() },
-        { title: "File: Open File…", keys: "Ctrl+Alt+O", run: () => pickFile() },
-        { title: "File: New Folder", keys: "", run: () => win.afterPalette = () => { win.sidebarShown = true; sidebar.showFiles(); sidebar.startNew(sidebar.targetDir(), true) } },
-        { title: "File: Save", keys: "Ctrl+S", run: () => save(Workspace.currentFile) },
-        { title: "File: Save As…", keys: "Ctrl+Shift+S", run: () => saveAs(Workspace.currentFile) },
-        { title: "File: Save All", keys: "Ctrl+Alt+S", run: () => Workspace.saveAll() },
-        { title: "View: Close Editor", keys: "Ctrl+W", run: () => closeCurrentTab() },
-        { title: "View: Split Editor Right", keys: "Ctrl+\\", run: () => Workspace.splitRight() },
-        { title: "View: Move Editor into Next Group", keys: "Ctrl+Alt+→", run: () => Workspace.moveTab(1) },
-        { title: "View: Move Editor into Previous Group", keys: "Ctrl+Alt+←", run: () => Workspace.moveTab(-1) },
-        { title: "View: Focus First Editor Group", keys: "Ctrl+1", run: () => Workspace.focusGroup(0) },
-        { title: "View: Focus Second Editor Group", keys: "Ctrl+2", run: () => Workspace.focusGroup(1) },
-        { title: "View: Focus Third Editor Group", keys: "Ctrl+3", run: () => Workspace.focusGroup(2) },
-        { title: "View: Next Editor", keys: "Ctrl+Tab", run: () => Workspace.cycleTab(1) },
-        { title: "View: Previous Editor", keys: "Ctrl+Shift+Tab", run: () => Workspace.cycleTab(-1) },
-        { title: "View: Toggle Sidebar", keys: "Ctrl+B", run: () => win.sidebarShown = !win.sidebarShown },
-        { title: "View: Toggle Minimap", keys: "", run: () => Prefs.minimap = !Prefs.minimap },
-        { title: "Preferences: Open Settings", keys: "Ctrl+,", run: () => settings.show() },
-        { title: "Editor: Change Indentation…", keys: "", run: () => pickIndent() },
-        { title: "Go to Matching Bracket", keys: "Ctrl+Shift+\\", run: () => editorAction("jumpToBracket") },
-        { title: "Quit", keys: "Ctrl+Q", run: () => win.close() },
-        { title: "File Tree: Collapse All", keys: "", run: () => Workspace.fileTree.collapseAll() },
-        { title: "Change Language Mode", keys: "", run: () => quickOpen.openLanguages() },
-        { title: "Go to Definition", keys: "F12 / Ctrl+Click", run: () => Workspace.lang.goToDefinition(Workspace.currentFile) },
-        { title: "Find All References", keys: "Shift+F12", run: () => Workspace.lang.findReferences(Workspace.currentFile) },
-        { title: "Go Back", keys: "Alt+←", run: () => navigate(true) },
-        { title: "Go Forward", keys: "Alt+→", run: () => navigate(false) },
-        { title: "Rename Symbol", keys: "F2", run: () => { if (activePanel) activePanel.renameSymbol() } },
-        { title: "Format Document or Selection", keys: "Shift+Alt+F", run: () => Workspace.lang.format(Workspace.currentFile) },
-        { title: "Quick Fix…", keys: "Ctrl+.", run: () => win.afterPalette = quickFix },
-        { title: "Organize Imports", keys: "Shift+Alt+O", run: () => Workspace.lang.sourceAction(Workspace.currentFile, "source.organizeImports") },
-        { title: "Fix All in File", keys: "", run: () => Workspace.lang.sourceAction(Workspace.currentFile, "source.fixAll") },
-        { title: "Suggest Completions", keys: "Ctrl+Space", run: () => { if (activeView) { activeView.forceActiveFocus(); Workspace.lang.triggerCompletion(Workspace.currentFile) } } },
-        { title: "View: Show Problems", keys: "Ctrl+Shift+M", run: () => win.afterPalette = showProblems },
-        { title: "Problems: Go to Next", keys: "F8", run: () => goToProblem(1) },
-        { title: "Problems: Go to Previous", keys: "Shift+F8", run: () => goToProblem(-1) },
-        { title: "Language Server: Restart", keys: "", run: () => Workspace.lang.restart(Workspace.currentFile) },
-        { title: "Editor: Toggle Line Comment", keys: "Ctrl+/", run: () => editorAction("toggleComment") },
-        { title: "Editor: Duplicate Line", keys: "Shift+Alt+↓", run: () => editorAction("duplicateLineDown") },
-        { title: "Editor: Move Line Up", keys: "Alt+↑", run: () => editorAction("moveLineUp") },
-        { title: "Editor: Move Line Down", keys: "Alt+↓", run: () => editorAction("moveLineDown") },
-        { title: "Editor: Delete Line", keys: "Ctrl+Shift+K", run: () => editorAction("deleteLine") },
-        { title: "Editor: Add Selection To Next Find Match", keys: "Ctrl+D", run: () => editorAction("addNextOccurrence") },
-        { title: "Editor: Select All", keys: "Ctrl+A", run: () => editorAction("selectAll") },
-        { title: "Editor: Undo", keys: "Ctrl+Z", run: () => editorAction("undo") },
-        { title: "Editor: Redo", keys: "Ctrl+Shift+Z", run: () => editorAction("redo") },
-        { title: "Editor: Indent Line", keys: "Ctrl+]", run: () => editorAction("indent") },
-        { title: "Editor: Outdent Line", keys: "Ctrl+[", run: () => editorAction("outdent") },
-        { title: "View: Zoom In", keys: "Ctrl+=", run: () => editorAction("zoomIn") },
-        { title: "View: Zoom Out", keys: "Ctrl+-", run: () => editorAction("zoomOut") },
-        { title: "View: Reset Zoom", keys: "Ctrl+0", run: () => editorAction("zoomReset") },
+        { id: "go-to-file", title: "Go to File…", keys: ["Ctrl+P"], where: "all", run: () => quickOpen.openWith("") },
+        { id: "command-palette", title: "Command Palette", keys: ["Ctrl+Shift+P", "F1"], where: "all", run: () => win.afterPalette = () => quickOpen.openWith(">") },
+        { id: "go-to-line", title: "Go to Line…", keys: ["Ctrl+G"], where: "app", run: () => quickOpen.openWith(":") },
+        { id: "find", title: "Find", keys: ["Ctrl+F"], where: "app", run: () => { if (activePanel) activePanel.openFind(false) } },
+        { id: "replace", title: "Replace", keys: ["Ctrl+H"], where: "app", run: () => { if (activePanel) activePanel.openFind(true) } },
+        { id: "find-next", title: "Find Next", keys: ["F3"], where: "app", run: () => { if (activePanel) activePanel.findNext() } },
+        { id: "find-previous", title: "Find Previous", keys: ["Shift+F3"], where: "app", run: () => { if (activePanel) activePanel.findPrevious() } },
+        { id: "search.find-in-files", title: "Search: Find in Files", keys: ["Ctrl+Shift+F"], where: "all", run: () => findInFiles() },
+        { id: "view.show-files", title: "View: Show Files", keys: ["Ctrl+Shift+E"], where: "all", run: () => { win.sidebarShown = true; sidebar.showFiles() } },
+        { id: "terminal.toggle-terminal", title: "Terminal: Toggle Terminal", keys: ["Ctrl+`", "Ctrl+Ö"], where: "all", run: () => toggleTerminal() },
+        { id: "terminal.new-terminal", title: "Terminal: New Terminal", keys: ["Ctrl+Shift+`", "Ctrl+~", "Ctrl+Shift+Ö"], where: "all", run: () => newTerminal() },
+        { id: "terminal.split-terminal", title: "Terminal: Split Terminal", keys: ["Ctrl+Shift+5", "Ctrl+%"], where: "all", run: () => splitTerminal() },
+        { id: "terminal.close-terminal", title: "Terminal: Close Terminal", keys: ["Ctrl+Shift+W"], where: "terminal", run: () => { const t = Workspace.terminals; if (t.currentIndex >= 0) t.close(t.currentIndex) } },
+        { id: "terminal.pane-left", title: "Terminal: Go to the Pane on the Left", keys: ["Alt+Left"], where: "terminal", when: () => terminalPanel.split, run: () => terminalPanel.movePane(-1) },
+        { id: "terminal.pane-right", title: "Terminal: Go to the Pane on the Right", keys: ["Alt+Right"], where: "terminal", when: () => terminalPanel.split, run: () => terminalPanel.movePane(1) },
+        { id: "tasks.run-task", title: "Tasks: Run Task…", keys: ["Ctrl+Shift+B"], where: "all", run: () => pickTask() },
+        { id: "tasks.run-last-task-again", title: "Tasks: Run Last Task Again", keys: ["F5"], where: "notShell", run: () => runLastTask() },
+        { id: "tasks.edit-tasks", title: "Tasks: Edit Tasks", keys: [], where: "all", run: () => editTasks() },
+        { id: "snippets.insert-snippet", title: "Snippets: Insert Snippet…", keys: [], where: "app", run: () => win.afterPalette = pickSnippet },
+        { id: "snippets.save-selection", title: "Snippets: Save Selection as Snippet…", keys: [], where: "app", run: () => win.afterPalette = newSnippet },
+        { id: "snippets.edit-language", title: "Snippets: Edit Snippets for This Language", keys: [], where: "app", run: () => Workspace.editSnippets(false) },
+        { id: "snippets.edit-all", title: "Snippets: Edit Snippets for All Languages", keys: [], where: "app", run: () => Workspace.editSnippets(true) },
+        { id: "view.show-source-control", title: "View: Show Source Control", keys: ["Ctrl+Shift+G"], where: "all", run: () => showGit() },
+        { id: "git.commit", title: "Git: Commit", keys: [], where: "all", run: () => showGit() },
+        { id: "git.open-changes", title: "Git: Open Changes (current file)", keys: [], where: "all", run: () => openCurrentChanges() },
+        { id: "git.stage-all-changes", title: "Git: Stage All Changes", keys: [], where: "all", run: () => Workspace.git.stageAll() },
+        { id: "git.unstage-all-changes", title: "Git: Unstage All Changes", keys: [], where: "all", run: () => Workspace.git.unstageAll() },
+        { id: "git.checkout-to-create-branch", title: "Git: Checkout to… / Create Branch…", keys: [], where: "all", run: () => quickOpen.openBranches() },
+        { id: "git.pull", title: "Git: Pull", keys: [], where: "all", run: () => Workspace.git.pull() },
+        { id: "git.push", title: "Git: Push", keys: [], where: "all", run: () => Workspace.git.push() },
+        { id: "git.refresh", title: "Git: Refresh", keys: [], where: "all", run: () => Workspace.git.refresh() },
+        { id: "git.fetch", title: "Git: Fetch", keys: [], where: "all", run: () => Workspace.git.fetch() },
+        { id: "git.merge-branch", title: "Git: Merge Branch…", keys: [], where: "all", run: () => quickOpen.openBranches(true) },
+        { id: "git.stage-selected-lines", title: "Git: Stage Selected Lines", keys: [], where: "all", run: () => lines("stage") },
+        { id: "git.unstage-selected-lines", title: "Git: Unstage Selected Lines", keys: [], where: "all", run: () => lines("unstage") },
+        { id: "git.discard-selected-lines", title: "Git: Discard Selected Lines", keys: [], where: "all", run: () => lines("discard") },
+        { id: "git.amend-last-commit", title: "Git: Amend Last Commit", keys: [], where: "all", run: () => { showGit(); sidebar.gitPane.amend(Workspace.git) } },
+        { id: "git.undo-last-commit", title: "Git: Undo Last Commit", keys: [], where: "all", run: () => { showGit(); sidebar.gitPane.undoCommit(Workspace.git) } },
+        { id: "git.stash-all-changes", title: "Git: Stash All Changes…", keys: [], where: "all", run: () => stashChanges() },
+        { id: "git.show-history", title: "Git: Show History", keys: [], where: "all", run: () => showHistory("") },
+        { id: "git.show-file-history", title: "Git: Show File History", keys: [], where: "all", run: () => { const f = Workspace.currentFile; if (f && !f.isUntitled) showHistory(f.path) } },
+        { id: "git.show-this-lines-commit", title: "Git: Show This Line's Commit", keys: [], where: "all", run: () => showLineCommit() },
+        { id: "git.go-to-next-conflict", title: "Git: Go to Next Conflict", keys: [], where: "all", run: () => nextConflict() },
+        { id: "git.toggle-who-changed-this-line", title: "Git: Toggle Who Changed This Line", keys: [], where: "all", run: () => Prefs.blame = !Prefs.blame },
+        { id: "file.new-file", title: "File: New File", keys: ["Ctrl+N"], where: "app", run: () => Workspace.newFile() },
+        { id: "file.open-folder", title: "File: Open Folder…", keys: ["Ctrl+O"], where: "app", run: () => pickFolder() },
+        { id: "file.open-file", title: "File: Open File…", keys: ["Ctrl+Alt+O"], where: "app", run: () => pickFile() },
+        { id: "file.new-folder", title: "File: New Folder", keys: [], where: "all", run: () => win.afterPalette = () => { win.sidebarShown = true; sidebar.showFiles(); sidebar.startNew(sidebar.targetDir(), true) } },
+        { id: "file.save", title: "File: Save", keys: ["Ctrl+S"], where: "app", run: () => save(Workspace.currentFile) },
+        { id: "file.save-as", title: "File: Save As…", keys: ["Ctrl+Shift+S"], where: "app", run: () => saveAs(Workspace.currentFile) },
+        { id: "file.save-all", title: "File: Save All", keys: ["Ctrl+Alt+S"], where: "app", run: () => Workspace.saveAll() },
+        { id: "view.close-editor", title: "View: Close Editor", keys: ["Ctrl+W"], where: "app", run: () => closeCurrentTab() },
+        { id: "view.split-editor-right", title: "View: Split Editor Right", keys: ["Ctrl+\\"], where: "app", run: () => Workspace.splitRight() },
+        { id: "view.move-editor-into-next-group", title: "View: Move Editor into Next Group", keys: ["Ctrl+Alt+Right"], where: "all", run: () => Workspace.moveTab(1) },
+        { id: "view.move-editor-into-previous-group", title: "View: Move Editor into Previous Group", keys: ["Ctrl+Alt+Left"], where: "all", run: () => Workspace.moveTab(-1) },
+        { id: "view.focus-first-editor-group", title: "View: Focus First Editor Group", keys: ["Ctrl+1"], where: "all", run: () => Workspace.focusGroup(0) },
+        { id: "view.focus-second-editor-group", title: "View: Focus Second Editor Group", keys: ["Ctrl+2"], where: "all", run: () => Workspace.focusGroup(1) },
+        { id: "view.focus-third-editor-group", title: "View: Focus Third Editor Group", keys: ["Ctrl+3"], where: "all", run: () => Workspace.focusGroup(2) },
+        { id: "view.next-editor", title: "View: Next Editor", keys: ["Ctrl+Tab", "Ctrl+PgDown"], where: "all", run: () => Workspace.cycleTab(1) },
+        { id: "view.previous-editor", title: "View: Previous Editor", keys: ["Ctrl+Shift+Tab", "Ctrl+PgUp"], where: "all", run: () => Workspace.cycleTab(-1) },
+        { id: "view.toggle-sidebar", title: "View: Toggle Sidebar", keys: ["Ctrl+B"], where: "all", run: () => win.sidebarShown = !win.sidebarShown },
+        { id: "view.toggle-minimap", title: "View: Toggle Minimap", keys: [], where: "all", run: () => Prefs.minimap = !Prefs.minimap },
+        { id: "preferences.open-settings", title: "Preferences: Open Settings", keys: ["Ctrl+,"], where: "always", run: () => settings.show(), pressed: () => settings.open ? settings.hide() : settings.show() },
+        { id: "preferences.keyboard-shortcuts", title: "Preferences: Keyboard Shortcuts", keys: [], where: "all", run: () => shortcutsPage.show() },
+        { id: "editor.change-indentation", title: "Editor: Change Indentation…", keys: [], where: "all", run: () => pickIndent() },
+        { id: "go-to-matching-bracket", title: "Go to Matching Bracket", keys: ["Ctrl+Shift+\\", "Ctrl+|"], where: "app", run: () => editorAction("jumpToBracket") },
+        { id: "quit", title: "Quit", keys: ["Ctrl+Q"], where: "always", run: () => win.close() },
+        { id: "file-tree.collapse-all", title: "File Tree: Collapse All", keys: [], where: "all", run: () => Workspace.fileTree.collapseAll() },
+        { id: "change-language-mode", title: "Change Language Mode", keys: [], where: "all", run: () => quickOpen.openLanguages() },
+        { id: "go-to-definition", title: "Go to Definition", keys: ["F12"], where: "app", run: () => Workspace.lang.goToDefinition(Workspace.currentFile) },
+        { id: "find-all-references", title: "Find All References", keys: ["Shift+F12"], where: "app", run: () => Workspace.lang.findReferences(Workspace.currentFile) },
+        { id: "go-back", title: "Go Back", keys: ["Alt+Left"], where: "app", run: () => navigate(true) },
+        { id: "go-forward", title: "Go Forward", keys: ["Alt+Right"], where: "app", run: () => navigate(false) },
+        { id: "rename-symbol", title: "Rename Symbol", keys: ["F2"], where: "app", run: () => { if (activePanel) activePanel.renameSymbol() } },
+        { id: "format-document-or-selection", title: "Format Document or Selection", keys: ["Shift+Alt+F"], where: "app", run: () => Workspace.lang.format(Workspace.currentFile) },
+        { id: "quick-fix", title: "Quick Fix…", keys: ["Ctrl+."], where: "app", run: () => win.afterPalette = quickFix, pressed: () => problemsPanel.hasFocus ? problemsPanel.fixCurrent() : quickFix() },
+        { id: "organize-imports", title: "Organize Imports", keys: ["Shift+Alt+O"], where: "app", run: () => Workspace.lang.sourceAction(Workspace.currentFile, "source.organizeImports") },
+        { id: "fix-all-in-file", title: "Fix All in File", keys: [], where: "all", run: () => Workspace.lang.sourceAction(Workspace.currentFile, "source.fixAll") },
+        { id: "suggest-completions", title: "Suggest Completions", keys: ["Ctrl+Space"], where: "editor", run: () => { if (activeView) { activeView.forceActiveFocus(); Workspace.lang.triggerCompletion(Workspace.currentFile) } } },
+        { id: "view.show-problems", title: "View: Show Problems", keys: ["Ctrl+Shift+M"], where: "all", run: () => win.afterPalette = showProblems, pressed: () => toggleProblems() },
+        { id: "problems.go-to-next", title: "Problems: Go to Next", keys: ["F8"], where: "app", run: () => goToProblem(1) },
+        { id: "problems.go-to-previous", title: "Problems: Go to Previous", keys: ["Shift+F8"], where: "app", run: () => goToProblem(-1) },
+        { id: "language-server.restart", title: "Language Server: Restart", keys: [], where: "all", run: () => Workspace.lang.restart(Workspace.currentFile) },
+        { id: "editor.toggle-line-comment", title: "Editor: Toggle Line Comment", keys: ["Ctrl+/", "Ctrl+#"], where: "editor", run: () => editorAction("toggleComment") },
+        { id: "editor.duplicate-line", title: "Editor: Duplicate Line", keys: ["Shift+Alt+Down"], where: "editor", run: () => editorAction("duplicateLineDown") },
+        { id: "editor.duplicate-line-up", title: "Editor: Duplicate Line Above", keys: ["Shift+Alt+Up"], where: "editor", run: () => editorAction("duplicateLineUp") },
+        { id: "editor.move-line-up", title: "Editor: Move Line Up", keys: ["Alt+Up"], where: "editor", run: () => editorAction("moveLineUp") },
+        { id: "editor.move-line-down", title: "Editor: Move Line Down", keys: ["Alt+Down"], where: "editor", run: () => editorAction("moveLineDown") },
+        { id: "editor.delete-line", title: "Editor: Delete Line", keys: ["Ctrl+Shift+K"], where: "editor", run: () => editorAction("deleteLine") },
+        { id: "editor.add-selection-to-next-find-match", title: "Editor: Add Selection To Next Find Match", keys: ["Ctrl+D"], where: "editor", run: () => editorAction("addNextOccurrence") },
+        { id: "editor.add-cursor-above", title: "Editor: Add Cursor Above", keys: ["Ctrl+Shift+Up"], where: "editor", run: () => editorAction("addCursorAbove") },
+        { id: "editor.add-cursor-below", title: "Editor: Add Cursor Below", keys: ["Ctrl+Shift+Down"], where: "editor", run: () => editorAction("addCursorBelow") },
+        { id: "editor.select-line", title: "Editor: Select Line", keys: ["Ctrl+L"], where: "editor", run: () => editorAction("selectLine") },
+        { id: "editor.select-all", title: "Editor: Select All", keys: ["Ctrl+A"], where: "editor", run: () => editorAction("selectAll") },
+        { id: "editor.undo", title: "Editor: Undo", keys: ["Ctrl+Z"], where: "editor", run: () => editorAction("undo") },
+        { id: "editor.redo", title: "Editor: Redo", keys: ["Ctrl+Shift+Z", "Ctrl+Y"], where: "editor", run: () => editorAction("redo") },
+        { id: "editor.indent-line", title: "Editor: Indent Line", keys: ["Ctrl+]"], where: "editor", run: () => editorAction("indent") },
+        { id: "editor.outdent-line", title: "Editor: Outdent Line", keys: ["Ctrl+["], where: "editor", run: () => editorAction("outdent") },
+        { id: "view.zoom-in", title: "View: Zoom In", keys: ["Ctrl+=", "Ctrl++"], where: "editor", run: () => editorAction("zoomIn") },
+        { id: "view.zoom-out", title: "View: Zoom Out", keys: ["Ctrl+-"], where: "editor", run: () => editorAction("zoomOut") },
+        { id: "view.reset-zoom", title: "View: Reset Zoom", keys: ["Ctrl+0"], where: "editor", run: () => editorAction("zoomReset") },
     ]
+    Connections { target: KeyMap; function onFailed(message) { Workspace.setNotice(message) } }
+
+    readonly property bool terminalFocused: terminalPanel.terminalFocused
+    readonly property bool editorFocused: activeView !== null && activeView.activeFocus
+    readonly property bool taskOver: Workspace.terminals.current !== null && Workspace.terminals.current.taskOver
+    function keysWork(c) {
+        if (shortcutsPage.open) return false
+        if (c.where === "always") return true
+        if (settings.open || (c.when !== undefined && !c.when())) return false
+        switch (c.where) {
+        case "all": return true
+        case "editor": return editorFocused
+        case "terminal": return terminalFocused
+        case "notShell": return !terminalFocused || taskOver
+        }
+        return !terminalFocused
+    }
+    function pressed(c) {
+        if (c.pressed !== undefined) c.pressed()
+        else c.run()
+        // What a command does once the palette is gone, with no palette there.
+        const then = afterPalette
+        afterPalette = null
+        if (then) then()
+    }
+    Repeater {
+        model: win.commands
+        delegate: Item {
+            id: command
+            required property var modelData
+            Shortcut {
+                enabled: win.keysWork(command.modelData)
+                sequences: KeyMap.keys[command.modelData.id] || []
+                onActivated: win.pressed(command.modelData)
+                onActivatedAmbiguously: win.pressed(command.modelData)   // one key press can match two ways of writing it
+            }
+        }
+    }
     function editorAction(name) { if (activeView) { activeView.runAction(name); activeView.forceActiveFocus() } }
 
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+P"; onActivated: quickOpen.openWith("") }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+Shift+P"; onActivated: quickOpen.openWith(">") }
-    Shortcut { enabled: !settings.open; sequence: "F1"; onActivated: quickOpen.openWith(">") }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+G"; onActivated: quickOpen.openWith(":") }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+O"; onActivated: pickFolder() }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+Alt+O"; onActivated: pickFile() }
-    Shortcut { sequence: "Ctrl+,"; onActivated: settings.open ? settings.hide() : settings.show() }
-    Shortcut { enabled: !settings.open; sequences: ["Ctrl+Shift+\\", "Ctrl+|"]; onActivated: editorAction("jumpToBracket"); onActivatedAmbiguously: editorAction("jumpToBracket") }
-    Shortcut { enabled: !settings.open; sequence: "F12"; onActivated: Workspace.lang.goToDefinition(Workspace.currentFile) }
-    Shortcut { enabled: !settings.open; sequence: "Shift+F12"; onActivated: Workspace.lang.findReferences(Workspace.currentFile) }
-    Shortcut { enabled: !settings.open; sequence: "Alt+Left"; onActivated: navigate(true) }
-    Shortcut { enabled: !settings.open; sequence: "Alt+Right"; onActivated: navigate(false) }
-    Shortcut { enabled: !settings.open; sequence: "F2"; onActivated: if (activePanel) activePanel.renameSymbol() }
-    Shortcut { enabled: !settings.open; sequence: "Shift+Alt+F"; onActivated: Workspace.lang.format(Workspace.currentFile) }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+Shift+M"; onActivated: toggleProblems() }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+."; onActivated: problemsPanel.hasFocus ? problemsPanel.fixCurrent() : quickFix() }
-    Shortcut { enabled: !settings.open; sequence: "Shift+Alt+O"; onActivated: Workspace.lang.sourceAction(Workspace.currentFile, "source.organizeImports") }
-    Shortcut { enabled: !settings.open; sequence: "F8"; onActivated: goToProblem(1) }
-    Shortcut { enabled: !settings.open; sequence: "Shift+F8"; onActivated: goToProblem(-1) }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+Shift+G"; onActivated: showGit() }
-    Shortcut { enabled: !settings.open; sequences: ["Ctrl+`", "Ctrl+Ö"]; onActivated: toggleTerminal() }
-    Shortcut { enabled: !settings.open; sequences: ["Ctrl+Shift+`", "Ctrl+~", "Ctrl+Shift+Ö"]; onActivated: newTerminal(); onActivatedAmbiguously: newTerminal() }
-    // One key press can match both ways of writing it, which Qt calls ambiguous.
-    Shortcut { enabled: !settings.open; sequences: ["Ctrl+Shift+5", "Ctrl+%"]; onActivated: splitTerminal(); onActivatedAmbiguously: splitTerminal() }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+Shift+B"; onActivated: pickTask() }
-    Shortcut { enabled: !settings.open; sequence: "F5"; onActivated: runLastTask() }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+F"; onActivated: if (activePanel) activePanel.openFind(false) }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+H"; onActivated: if (activePanel) activePanel.openFind(true) }
-    Shortcut { enabled: !settings.open; sequence: "F3"; onActivated: if (activePanel) activePanel.findNext() }
-    Shortcut { enabled: !settings.open; sequence: "Shift+F3"; onActivated: if (activePanel) activePanel.findPrevious() }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+Shift+F"; onActivated: findInFiles() }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+Shift+E"; onActivated: { win.sidebarShown = true; sidebar.showFiles() } }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+N"; onActivated: Workspace.newFile() }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+S"; onActivated: save(Workspace.currentFile) }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+Shift+S"; onActivated: saveAs(Workspace.currentFile) }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+Alt+S"; onActivated: Workspace.saveAll() }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+W"; onActivated: closeCurrentTab() }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+B"; onActivated: win.sidebarShown = !win.sidebarShown }
-    Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+\\"; onActivated: Workspace.splitRight() }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+Tab"; onActivated: Workspace.cycleTab(1) }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+Shift+Tab"; onActivated: Workspace.cycleTab(-1) }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+PgDown"; onActivated: Workspace.cycleTab(1) }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+PgUp"; onActivated: Workspace.cycleTab(-1) }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+Alt+Right"; onActivated: Workspace.moveTab(1) }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+Alt+Left"; onActivated: Workspace.moveTab(-1) }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+1"; onActivated: Workspace.focusGroup(0) }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+2"; onActivated: Workspace.focusGroup(1) }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+3"; onActivated: Workspace.focusGroup(2) }
 
     Connections {
         target: Workspace
@@ -493,7 +511,7 @@ ApplicationWindow {
     Item {
         anchors.fill: parent
         anchors.margins: Theme.gap
-        enabled: !settings.open   // nothing behind the settings page takes keys
+        enabled: !settings.open && !shortcutsPage.open   // nothing behind those pages takes keys
 
         Sidebar {
             id: sidebar
@@ -656,6 +674,13 @@ ApplicationWindow {
         anchors.fill: parent
         onClosed: Qt.callLater(win.focusActive)
         onFontPickerRequested: win.pickFont()
+        onShortcutsRequested: { hide(); shortcutsPage.show() }
+    }
+    ShortcutsPage {
+        id: shortcutsPage
+        anchors.fill: parent
+        commands: win.commands
+        onClosed: Qt.callLater(win.focusActive)
     }
 
     Snackbar {
@@ -664,5 +689,9 @@ ApplicationWindow {
         anchors.bottomMargin: 56
     }
 
-    Component.onCompleted: { applySessionUi(); Qt.callLater(focusActive) }
+    Component.onCompleted: {
+        KeyMap.setCommands(commands.map(c => ({ id: c.id, title: c.title, keys: c.keys, where: c.where })))
+        applySessionUi()
+        Qt.callLater(focusActive)
+    }
 }

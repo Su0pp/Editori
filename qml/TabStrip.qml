@@ -97,7 +97,7 @@ Item {
                         hoverEnabled: true
                         onClicked: root.closeRequested(tab.index)
                     }
-                    Tip { text: "Close (Ctrl+W)"; shown: closeMouse.containsMouse }
+                    Tip { text: "Close" + (KeyMap.hints["view.close-editor"] || ""); shown: closeMouse.containsMouse }
                 }
             }
             Tip {

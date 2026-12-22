@@ -93,10 +93,18 @@ public:
     // Re-reads the file after an outside change; returns a notice to show, or empty.
     // Someone else changed or deleted the file since it was read or saved here.
     bool differsOnDisk() const;
+    // Unsaved text kept from an earlier run goes on top of what load() read. `stale`: the file changed since.
+    bool restoreUnsaved(const QByteArray &bytes, bool stale);
+    // The same without a file to read: `path` may be gone (saving brings it back), or empty.
+    bool recover(const QString &path, const QByteArray &bytes);
+    bool isStale() const { return m_stale; }
+    QByteArray savedHash() const;   // of the file as it was last read or written here
+    int revision() const { return m_revision; }   // goes up with every change of the text
     QString reloadFromDisk();
     Q_INVOKABLE void setLanguage(const QString &name);
 
-    static bool decode(const QByteArray &data, const QString &name, QString *text, bool *bom, QString *error);
+    // `anything`: text of our own, which may hold characters that otherwise mean a binary file.
+    static bool decode(const QByteArray &data, const QString &name, QString *text, bool *bom, QString *error, bool anything = false);
 
 signals:
     void identityChanged();
@@ -131,5 +139,8 @@ private:
     int m_imageRevision = 0;
     QString m_indentPref;   // empty until applyIndent() is first called
     QByteArray m_lastSaved;
+    mutable QByteArray m_savedHash;   // of it, once asked for
+    bool m_stale = false;
+    int m_revision = 0;
     QFileSystemWatcher m_watcher;
 };

@@ -15,6 +15,7 @@ class TerminalList : public QAbstractListModel {
     Q_PROPERTY(QObject *current READ current NOTIFY currentChanged)
     Q_PROPERTY(int currentTab READ currentTab NOTIFY currentChanged)       // tab id, -1 for none
     Q_PROPERTY(bool canSplit READ canSplit NOTIFY layoutsChanged)
+    Q_PROPERTY(int currentPanes READ currentPanes NOTIFY layoutsChanged)   // in the current tab
 public:
     enum Roles { SessionRole = Qt::UserRole + 1, TitleRole, RunningRole, TabRole, FirstRole, PanesRole, OffsetRole,
                  ShareRole, TabTitleRole, TabStateRole };
@@ -33,6 +34,7 @@ public:
     QObject *current() const;
     int currentTab() const { return m_current >= 0 && m_current < m_panes.size() ? m_panes.at(m_current).tab : -1; }
     bool canSplit() const { return currentTab() >= 0 && paneCount(currentTab()) < kMaxPanes; }
+    int currentPanes() const { return paneCount(currentTab()); }
     Q_INVOKABLE QObject *sessionAt(int i) const;
     Q_INVOKABLE int newTerminal(const QString &cwd);
     // A new shell beside pane `i`, in the same folder. -1 when the tab is full.

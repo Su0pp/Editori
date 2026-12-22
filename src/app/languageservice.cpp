@@ -1,6 +1,10 @@
 #include "languageservice.h"
 #include "tokyotheme.h"
 #include "completionmodel.h"
+#include "snippet.h"
+#include "snippets.h"
+#include "highlighter.h"
+#include "tokyotheme.h"
 #include "document.h"
 #include "fileindex.h"
 #include "lspclient.h"
@@ -158,6 +162,7 @@ void LanguageService::attach(OpenFile *f)
 
 void LanguageService::detach(OpenFile *f)
 {
+    if (m_completion->file() == f) dismissCompletion();
     if (!m_docs.contains(f)) return;
     closeDoc(f);
     f->doc()->disconnect(this);
@@ -390,11 +395,14 @@ void LanguageService::typed(QObject *obj, const QString &text)
 {
     auto *f = qobject_cast<OpenFile *>(obj);
     LspClient *c = f ? clientFor(f) : nullptr;
-    if (!c || text.isEmpty() || f->doc()->cursors().size() > 1) return;
+    if (!f || text.isEmpty() || f->doc()->cursors().size() > 1) return;
     const QString last = text.right(1);
     const TextPos p = f->doc()->primary().pos;
     const QString line = f->doc()->line(p.line);
-    if (c->provides("completionProvider")) {
+    if (!c || !c->provides("completionProvider")) {
+        if (Document::isWordChar(last.at(0)) && !m_completion->isActive()) offerSnippets(f, false);
+        if (!c) return;
+    } else {
         const QJsonArray triggers = c->capabilities().value(L("completionProvider"))[L("triggerCharacters")].toArray();
         if (triggers.contains(last)) {
             requestCompletion(f, 2, last);
@@ -415,7 +423,60 @@ void LanguageService::typed(QObject *obj, const QString &text)
 void LanguageService::triggerCompletion(QObject *obj)
 {
     auto *f = qobject_cast<OpenFile *>(obj);
-    if (clientOrNotice(f, "completionProvider", tr("suggest completions"))) requestCompletion(f, 1, QString());
+    if (f && (!clientFor(f) || !clientFor(f)->provides("completionProvider")) && offerSnippets(f, true)) return;
+    if (clientOrNotice(f, "completionProvider", tr("suggest completions"))) requestCompletion(f, 1, QString(), true);
+}
+
+// The snippets that fit the word at a place, for the list.
+static QVector<CompletionModel::Item> snippetItems(Snippets *snippets, OpenFile *f, TextPos at, bool asked)
+{
+    QVector<CompletionModel::Item> out;
+    if (!snippets) return out;
+    const QString line = f->doc()->line(at.line);
+    int s = qMin(at.col, int(line.size()));
+    while (s > 0 && Document::isWordChar(line.at(s - 1))) --s;
+    const QString word = line.mid(s, at.col - s), before = line.left(s);
+    if ((!asked && word.isEmpty()) || (!word.isEmpty() && word.at(0).isDigit())) return out;
+    if (before.endsWith(QLatin1Char('.')) || before.endsWith(QLatin1String("->")) || before.endsWith(QLatin1String("::"))) return out;   // a member
+    // Unasked, they stay out of comments and strings. Editori's own, named like ordinary words, also only start a
+    // line: in the middle of one, Enter should end the line and not write a loop.
+    const bool first = before.trimmed().isEmpty();
+    if (!asked) {
+        f->hl()->advance(at.line, 4);
+        for (const QTextLayout::FormatRange &r : f->hl()->formats(at.line)) {
+            const int role = r.format.intProperty(TokyoTheme::RoleProperty);
+            const bool prose = role == TokyoTheme::Comment || role == TokyoTheme::Documentation || role == TokyoTheme::CommentVar || role == TokyoTheme::Annotation
+                || role == TokyoTheme::String || role == TokyoTheme::SpecialString || role == TokyoTheme::Char;
+            if (prose && r.start < at.col && at.col <= r.start + r.length) return out;
+        }
+    }
+    for (const Snippets::Entry &e : snippets->forFile(f)) {
+        if (e.builtIn && !asked && !first) continue;
+        if (e.prefix.isEmpty() || !e.prefix.startsWith(word, Qt::CaseInsensitive)
+            || !std::all_of(e.prefix.cbegin(), e.prefix.cend(), [](QChar c) { return Document::isWordChar(c); })) continue;
+        CompletionModel::Item it;
+        it.label = it.filter = it.insert = e.prefix;
+        it.detail = e.detail;
+        it.sort = QChar(0xFFFF) + e.prefix;
+        it.kind = L("snippet");
+        it.snippet = e.body;
+        out << it;
+    }
+    return out;
+}
+
+bool LanguageService::offerSnippets(OpenFile *f, bool asked)
+{
+    const TextPos at = f->doc()->primary().pos;
+    const auto items = snippetItems(m_snippets, f, at, asked);
+    if (items.isEmpty()) return false;
+    disconnect(m_looseCaret);
+    if (!m_docs.contains(f)) m_looseCaret = connect(f->doc(), &Document::cursorsChanged, this, [this, f] {
+        if (m_completion->isActive() && m_completion->file() == f) onCaret(f);
+        else disconnect(m_looseCaret);
+    });
+    m_completion->show(f, QJsonValue(), at, at, items);
+    return true;
 }
 
 void LanguageService::dismissCompletion()
@@ -436,7 +497,7 @@ void LanguageService::setActiveFile(OpenFile *f)
     m_bulbTimer.start();
 }
 
-void LanguageService::requestCompletion(OpenFile *f, int triggerKind, const QString &ch)
+void LanguageService::requestCompletion(OpenFile *f, int triggerKind, const QString &ch, bool asked)
 {
     LspClient *c = clientFor(f);
     if (!c) return;
@@ -450,14 +511,16 @@ void LanguageService::requestCompletion(OpenFile *f, int triggerKind, const QStr
     const TextPos at = f->doc()->primary().pos;
     QPointer<OpenFile> file(f);
     m_completionClient = c;
-    m_completionId = c->request(L("textDocument/completion"), params, [this, file, at](const QJsonValue &r, const QString &err) {
-        if (!file || !err.isEmpty()) return;
+    m_completionId = c->request(L("textDocument/completion"), params, [this, file, at, asked](const QJsonValue &r, const QString &err) {
+        if (!file) return;
         // Still useful if only more of the same word was typed while waiting.
         const TextPos now = file->doc()->primary().pos;
         if (now.line != at.line || now.col < at.col || file->doc()->cursors().size() > 1) return;
         const QString typed = file->doc()->line(at.line).mid(at.col, now.col - at.col);
         for (QChar ch : typed) if (!Document::isWordChar(ch)) return;
-        m_completion->show(file, r, at, now);
+        const auto snippets = snippetItems(m_snippets, file, at, asked);
+        if (!err.isEmpty() && (snippets.isEmpty() || m_completion->isActive())) return;
+        m_completion->show(file, err.isEmpty() ? r : QJsonValue(), at, now, snippets);
     });
 }
 
@@ -466,6 +529,15 @@ void LanguageService::acceptCompletion(int row)
     OpenFile *f = m_completion->file();
     const CompletionModel::Item *item = m_completion->item(row);
     if (!f || !item) { m_completion->close(); return; }
+    if (!item->snippet.isEmpty()) {
+        const Lsp::Edit where = m_completion->editsFor(row).first();
+        const Snippet s = Snippet::parse(item->snippet, Snippets::variables(f, m_root));
+        m_completion->close();
+        m_accepting = true;
+        f->doc()->snippetRun()->insert(where.a, where.b, s);
+        m_accepting = false;
+        return;
+    }
     const QJsonObject raw = item->raw;
     const bool hadExtra = !item->extra.isEmpty();
     QVector<Lsp::Edit> edits = m_completion->editsFor(row);

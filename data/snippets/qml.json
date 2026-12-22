@@ -1,0 +1,98 @@
+{
+	"Item": {
+		"prefix": "item",
+		"body": [
+			"Item {",
+			"\tid: ${1:root}",
+			"\t$0",
+			"}"
+		],
+		"description": "Item"
+	},
+	"Rectangle": {
+		"prefix": "rect",
+		"body": [
+			"Rectangle {",
+			"\twidth: ${1:100}",
+			"\theight: ${2:100}",
+			"\tradius: ${3:8}",
+			"\tcolor: \"${4:#1a1b26}\"",
+			"\t$0",
+			"}"
+		],
+		"description": "Rectangle"
+	},
+	"Text": {
+		"prefix": "text",
+		"body": [
+			"Text {",
+			"\ttext: \"${1:Text}\"",
+			"\tcolor: \"${2:#c0caf5}\"",
+			"\t$0",
+			"}"
+		],
+		"description": "Text"
+	},
+	"Mouse area": {
+		"prefix": "mouse",
+		"body": [
+			"MouseArea {",
+			"\tanchors.fill: parent",
+			"\thoverEnabled: true",
+			"\tonClicked: ${0:{\\}}",
+			"}"
+		],
+		"description": "MouseArea"
+	},
+	"Property": {
+		"prefix": "prop",
+		"body": [
+			"property ${1|int,string,bool,real,var,color|} ${2:name}: $0"
+		],
+		"description": "property"
+	},
+	"Behavior": {
+		"prefix": "behavior",
+		"body": [
+			"Behavior on ${1:opacity} { ${2:NumberAnimation} { duration: ${3:200}; easing.type: Easing.${4:OutCubic} } }"
+		],
+		"description": "Animated property"
+	},
+	"Repeater": {
+		"prefix": "repeater",
+		"body": [
+			"Repeater {",
+			"\tmodel: ${1:5}",
+			"\tdelegate: ${2:Item} {",
+			"\t\trequired property int index",
+			"\t\t$0",
+			"\t}",
+			"}"
+		],
+		"description": "Repeater"
+	},
+	"Timer": {
+		"prefix": "timer",
+		"body": [
+			"Timer {",
+			"\tinterval: ${1:1000}",
+			"\trunning: ${2:true}",
+			"\trepeat: ${3:true}",
+			"\tonTriggered: ${0:{\\}}",
+			"}"
+		],
+		"description": "Timer"
+	},
+	"Connections": {
+		"prefix": "connections",
+		"body": [
+			"Connections {",
+			"\ttarget: ${1:target}",
+			"\tfunction on${2:Signal}() {",
+			"\t\t$0",
+			"\t}",
+			"}"
+		],
+		"description": "Connections"
+	}
+}

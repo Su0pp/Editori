@@ -23,6 +23,8 @@ Rectangle {
     function focusTerminal() { if (currentView) currentView.forceActiveFocus() }
     function newTerminal() { Workspace.newTerminal(); Qt.callLater(focusTerminal) }
 
+    readonly property bool split: terms.currentPanes > 1
+    function movePane(step) { terms.movePane(step); Qt.callLater(focusTerminal) }
     function splitTerminal() {
         if (terms.count === 0) Workspace.newTerminal()
         else terms.split(terms.currentIndex)
@@ -98,10 +100,10 @@ Rectangle {
                 }
             }
         }
-        IconButton { icon: Icons.play; tooltip: "Run a task (Ctrl+Shift+B)"; size: 30; onClicked: panel.taskRequested() }
-        IconButton { visible: panel.terms.canSplit; icon: Icons.split; tooltip: "Split terminal (Ctrl+Shift+5)"; size: 30; onClicked: panel.splitTerminal() }
-        IconButton { icon: Icons.plus; tooltip: "New terminal (Ctrl+Shift+`)"; size: 30; onClicked: panel.newTerminal() }
-        IconButton { icon: Icons.chevron; iconRotation: 90; tooltip: "Hide terminal (Ctrl+`)"; size: 30; onClicked: panel.hideRequested() }
+        IconButton { icon: Icons.play; tooltip: "Run a task" + (KeyMap.hints["tasks.run-task"] || ""); size: 30; onClicked: panel.taskRequested() }
+        IconButton { visible: panel.terms.canSplit; icon: Icons.split; tooltip: "Split terminal" + (KeyMap.hints["terminal.split-terminal"] || ""); size: 30; onClicked: panel.splitTerminal() }
+        IconButton { icon: Icons.plus; tooltip: "New terminal" + (KeyMap.hints["terminal.new-terminal"] || ""); size: 30; onClicked: panel.newTerminal() }
+        IconButton { icon: Icons.chevron; iconRotation: 90; tooltip: "Hide terminal" + (KeyMap.hints["terminal.toggle-terminal"] || ""); size: 30; onClicked: panel.hideRequested() }
     }
 
     Item {
@@ -135,11 +137,9 @@ Rectangle {
                     cursorColor: Theme.blue
                     selectionColor: Theme.selection
                     linkColor: Theme.cyan
-                    inSplit: holder.panes > 1
                     opacity: holder.panes > 1 && holder.index !== panel.terms.currentIndex ? 0.62 : 1
                     Behavior on opacity { NumberAnimation { duration: Theme.durFast } }
                     onActiveFocusChanged: if (activeFocus) panel.terms.currentIndex = holder.index
-                    onPaneRequested: (step) => { panel.terms.movePane(step); Qt.callLater(panel.focusTerminal) }
                     onFileRequested: (path, line, col) => panel.fileRequested(path, line, col)
                     onUrlRequested: (url) => Qt.openUrlExternally(url)
                 }
@@ -153,7 +153,7 @@ Rectangle {
                     anchors { right: parent.right; top: parent.top; rightMargin: 14; topMargin: 2 }
                     size: 24
                     icon: Icons.close
-                    tooltip: "Close this pane"
+                    tooltip: "Close this pane" + (KeyMap.hints["terminal.close-terminal"] || "")
                     onClicked: panel.terms.close(holder.index)
                 }
                 HoverHandler { id: paneHover }

@@ -1,0 +1,38 @@
+{
+	"Function": {
+		"prefix": "func",
+		"body": [
+			"func ${1:name}(${2}) ${3:error} {",
+			"\t$0",
+			"}"
+		],
+		"description": "Function"
+	},
+	"If err": {
+		"prefix": "iferr",
+		"body": [
+			"if err != nil {",
+			"\treturn ${0:err}",
+			"}"
+		],
+		"description": "Return the error"
+	},
+	"For range": {
+		"prefix": "forr",
+		"body": [
+			"for ${1:_}, ${2:item} := range ${3:items} {",
+			"\t$0",
+			"}"
+		],
+		"description": "for … range"
+	},
+	"Struct": {
+		"prefix": "struct",
+		"body": [
+			"type ${1:Name} struct {",
+			"\t$0",
+			"}"
+		],
+		"description": "struct"
+	}
+}

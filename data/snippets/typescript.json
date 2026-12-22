@@ -1,0 +1,99 @@
+{
+	"Function": {
+		"prefix": "function",
+		"body": [
+			"function ${1:name}(${2}) {",
+			"\t$0",
+			"}"
+		],
+		"description": "Function"
+	},
+	"Arrow function": {
+		"prefix": "arrow",
+		"body": [
+			"const ${1:name} = (${2}) => {",
+			"\t$0",
+			"}"
+		],
+		"description": "Arrow function"
+	},
+	"For of": {
+		"prefix": "forof",
+		"body": [
+			"for (const ${1:item} of ${2:items}) {",
+			"\t$0",
+			"}"
+		],
+		"description": "for … of"
+	},
+	"For": {
+		"prefix": "for",
+		"body": [
+			"for (let ${1:i} = 0; ${1:i} < ${2:n}; ${1:i}++) {",
+			"\t$0",
+			"}"
+		],
+		"description": "Counting loop"
+	},
+	"If": {
+		"prefix": "if",
+		"body": [
+			"if (${1:condition}) {",
+			"\t$0",
+			"}"
+		],
+		"description": "if"
+	},
+	"Try": {
+		"prefix": "try",
+		"body": [
+			"try {",
+			"\t$1",
+			"} catch (${2:error}) {",
+			"\t$0",
+			"}"
+		],
+		"description": "try … catch"
+	},
+	"Log": {
+		"prefix": "log",
+		"body": [
+			"console.log($0)"
+		],
+		"description": "console.log"
+	},
+	"Class": {
+		"prefix": "class",
+		"body": [
+			"class ${1:Name} {",
+			"\tconstructor(${2}) {",
+			"\t\t$0",
+			"\t}",
+			"}"
+		],
+		"description": "Class"
+	},
+	"Import": {
+		"prefix": "import",
+		"body": [
+			"import { $0 } from \"${1:module}\""
+		],
+		"description": "import"
+	},
+	"Interface": {
+		"prefix": "interface",
+		"body": [
+			"interface ${1:Name} {",
+			"\t$0",
+			"}"
+		],
+		"description": "interface"
+	},
+	"Type": {
+		"prefix": "type",
+		"body": [
+			"type ${1:Name} = $0"
+		],
+		"description": "type"
+	}
+}

@@ -51,6 +51,8 @@ Built in C++ and Qt Quick.
 - **Command palette** (Ctrl+Shift+P) with every command and its shortcut.
 - Go to line and column, language mode picker, untitled files and Save As.
 - Reopens each folder the way you left it: tabs, splits, cursor and scroll positions.
+- Unsaved changes, new files included, are kept when you close Editori or switch folders and are back in their tabs next
+  time. They are also kept every few seconds in case of a crash. This can be turned off.
 - Safe by default: you're always asked before unsaved work is closed or lost.
 
 **Search**
@@ -73,6 +75,14 @@ Built in C++ and Qt Quick.
 - 10,000 lines of scrollback, mouse selection, copy and paste.
 - Shell keys such as Ctrl+R, Ctrl+W and Ctrl+F go to the shell. Only a few editor shortcuts (Ctrl+P, Ctrl+`, ...)
   stay with Editori.
+
+**Snippets**
+- Snippets show up in the completion list as you type. Tab and Shift+Tab go through the places to fill in, and a name used
+  several times is written everywhere at once.
+- A small set comes with Editori for Python, C, C++, QML, JavaScript, TypeScript, Rust, Go, shell, HTML and CMake.
+- Add your own from the command palette: "Snippets: Save Selection as Snippet…" or "Snippets: Edit Snippets for This
+  Language". They are kept in `~/.config/Editori/snippets` in VS Code's format, so its snippet files work there too, and a
+  project can have its own in `.editori/snippets` or `.vscode/*.code-snippets`. Transforms (`${1/…/…/}`) are ignored.
 
 **Tasks**
 - Run a project's commands from one list (Ctrl+Shift+B), and the last one again with F5. Each task gets its own terminal
@@ -235,6 +245,9 @@ Editori by writing the first file. Video wallpapers need `ffmpeg`.
 
 ## Keyboard shortcuts
 
+These are the usual ones. Change them in the settings under **Keyboard shortcuts**; what you change is saved in
+`~/.config/Editori/shortcuts.json`. Keys for moving around, copying and pasting are fixed.
+
 ### Files, tabs and groups
 
 | Action | Shortcut |
@@ -256,6 +269,7 @@ Editori by writing the first file. Video wallpapers need `ffmpeg`.
 | Settings | Ctrl+, |
 | New terminal | Ctrl+Shift+` or Ctrl+Shift+Ö |
 | Split terminal | Ctrl+Shift+5 |
+| Close terminal pane | Ctrl+Shift+W |
 | Run a task | Ctrl+Shift+B |
 | Run the last task again | F5 |
 | Quit | Ctrl+Q |
@@ -345,16 +359,16 @@ matcher, find/replace, project search, the terminal and file I/O. `tests/manual/
 ### Project layout
 
 ```
-src/core/   text buffer, document (cursors, editing, undo), highlighter, colour scheme, find/replace, conflict markers
+src/core/   text buffer, document (cursors, editing, undo), highlighter, colour scheme, find/replace, conflict markers, snippets
 src/app/    workspace, open files, editor groups, file tree, file index, fuzzy matcher, project search, git
             (status, staging parts of files, history, blame, several repositories),
-            language service and quick fixes, problems list, tasks, system file picker
+            language service and quick fixes, problems list, tasks, snippets, shortcuts, system file picker
 src/lsp/    language server process, protocol parsing, table of known servers
 src/term/   pty process, libvterm terminal session, terminal tabs and panes, links in the output
 src/ui/     the CodeView editor and TerminalView surfaces, and the SVG icon item
 qml/        the user interface (Qt Quick)
 tests/      Qt Test unit tests
-data/       desktop entry, icon
+data/       desktop entry, icon, built-in snippets
 ```
 
 ## Contributing

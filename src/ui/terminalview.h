@@ -20,8 +20,6 @@ class TerminalView : public QQuickPaintedItem {
     Q_PROPERTY(int scrollbackLines READ scrollbackLines NOTIFY scrollChanged)
     Q_PROPERTY(bool hasSelection READ hasSelection NOTIFY selectionChanged)
     Q_PROPERTY(bool autoResize READ autoResize WRITE setAutoResize NOTIFY autoResizeChanged)
-    // Alt+Left/Right go to the pane beside this one instead of to the shell.
-    Q_PROPERTY(bool inSplit MEMBER m_inSplit NOTIFY inSplitChanged)
     // What the pointer is on, if it can be opened: how to, and where it is drawn.
     Q_PROPERTY(QString linkHint READ linkHint NOTIFY linkChanged)
     Q_PROPERTY(QRectF linkRect READ linkRect NOTIFY linkChanged)
@@ -65,14 +63,11 @@ signals:
     void selectionChanged();
     void colorsChanged();
     void autoResizeChanged();
-    void inSplitChanged();
     void linkChanged();
-    void paneRequested(int step);
     void fileRequested(const QString &path, int line, int col);   // 1-based, 0 when not known
     void urlRequested(const QString &url);
 
 protected:
-    bool event(QEvent *e) override;
     void keyPressEvent(QKeyEvent *e) override;
     void keyReleaseEvent(QKeyEvent *e) override;
     void hoverEnterEvent(QHoverEvent *e) override { hoverMoveEvent(e); }
@@ -99,7 +94,6 @@ private:
     Pos posAt(QPointF pt) const;   // line = absolute (scrollback + screen) index
     int sourceRow(int viewRow) const { return viewRow - m_scroll; }
     bool isSelected(int absLine, int col) const;
-    static bool isAppShortcut(const QKeyEvent *e);
     // Draws Powerline caps, block elements and box-drawing lines to fill the cell exactly.
     // Returns false for characters that should be drawn from the font.
     static bool drawBuiltinGlyph(QPainter *p, uint cp, const QRectF &r, const QColor &fg);
@@ -115,6 +109,8 @@ private:
     Found linkAt(QPointF pt) const;
     bool linksActive(Qt::KeyboardModifiers mods) const;
     void updateLink(Qt::KeyboardModifiers mods);
+    qreal iconWidth(uint cp, const QFont &font);
+    QHash<uint, qreal> m_iconWidths;
 
     QPointer<TerminalSession> m_session;
     Found m_link;
@@ -126,7 +122,6 @@ private:
     Pos m_linkCell{-1, -1};         // where m_link was looked for
     QPointF m_hoverPos;
     QTimer m_linkTimer;             // looks again after new output
-    bool m_inSplit = false;
     QColor m_linkColor{"#7dcfff"};
     QFont m_font;
     qreal m_cw = 8, m_lh = 18, m_ascent = 12;

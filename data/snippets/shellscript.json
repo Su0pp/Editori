@@ -1,0 +1,59 @@
+{
+	"Shebang": {
+		"prefix": "shebang",
+		"body": [
+			"#!/usr/bin/env bash",
+			"set -euo pipefail",
+			"",
+			"$0"
+		],
+		"description": "Start of a script"
+	},
+	"If": {
+		"prefix": "if",
+		"body": [
+			"if [[ ${1:condition} ]]; then",
+			"\t$0",
+			"fi"
+		],
+		"description": "if"
+	},
+	"For": {
+		"prefix": "for",
+		"body": [
+			"for ${1:item} in ${2:items}; do",
+			"\t$0",
+			"done"
+		],
+		"description": "for loop"
+	},
+	"While read": {
+		"prefix": "while",
+		"body": [
+			"while IFS= read -r ${1:line}; do",
+			"\t$0",
+			"done < ${2:file}"
+		],
+		"description": "Read a file line by line"
+	},
+	"Case": {
+		"prefix": "case",
+		"body": [
+			"case ${1:value} in",
+			"\t${2:pattern})",
+			"\t\t$0",
+			"\t\t;;",
+			"esac"
+		],
+		"description": "case"
+	},
+	"Function": {
+		"prefix": "function",
+		"body": [
+			"${1:name}() {",
+			"\t$0",
+			"}"
+		],
+		"description": "Function"
+	}
+}

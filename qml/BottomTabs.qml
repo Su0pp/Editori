@@ -36,12 +36,12 @@ Row {
         MouseArea { id: mouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.selected(button.view) }
         Tip { text: button.tooltip; shown: mouse.containsMouse }
     }
-    ViewButton { view: "terminal"; icon: Icons.terminal; accent: Theme.green; tooltip: "Terminal (Ctrl+`)" }
+    ViewButton { view: "terminal"; icon: Icons.terminal; accent: Theme.green; tooltip: "Terminal" + (KeyMap.hints["terminal.toggle-terminal"] || "") }
     ViewButton {
         view: "problems"
         icon: Icons.warning
         accent: Workspace.lang.errorCount > 0 ? Theme.red : Workspace.lang.warningCount > 0 ? Theme.yellow : Theme.blue
         count: Workspace.lang.errorCount + Workspace.lang.warningCount
-        tooltip: "Problems (Ctrl+Shift+M)"
+        tooltip: "Problems" + (KeyMap.hints["view.show-problems"] || "")
     }
 }

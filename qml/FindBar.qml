@@ -52,7 +52,7 @@ Rectangle {
             IconButton {
                 size: 30
                 icon: Icons.chevron
-                tooltip: bar.replaceMode ? "Hide replace" : "Show replace (Ctrl+H)"
+                tooltip: bar.replaceMode ? "Hide replace" : "Show replace" + (KeyMap.hints["replace"] || "")
                 iconRotation: bar.replaceMode ? 90 : 0
                 Behavior on iconRotation { NumberAnimation { duration: Theme.durMed; easing.type: Easing.OutBack } }
                 onClicked: { bar.replaceMode = !bar.replaceMode; if (bar.replaceMode) replaceField.focusAndSelect() }
@@ -92,7 +92,7 @@ Rectangle {
                 elide: Text.ElideRight
             }
             IconButton { size: 30; icon: Icons.chevron; iconRotation: -90; tooltip: "Previous match (Shift+F3)"; onClicked: bar.finder.previous() }
-            IconButton { size: 30; icon: Icons.chevron; iconRotation: 90; tooltip: "Next match (F3)"; onClicked: bar.finder.next() }
+            IconButton { size: 30; icon: Icons.chevron; iconRotation: 90; tooltip: "Next match" + (KeyMap.hints["find-next"] || ""); onClicked: bar.finder.next() }
             IconButton { size: 30; icon: Icons.close; tooltip: "Close (Esc)"; onClicked: { bar.hide(); bar.focusEditor() } }
         }
 

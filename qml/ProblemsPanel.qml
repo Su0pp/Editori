@@ -82,7 +82,7 @@ Rectangle {
         SeverityChip { severity: 3; name: "information"; checked: panel.model.showInfo; onClicked: panel.model.showInfo = !panel.model.showInfo }
         ToggleChip { id: onlyFile; label: panel.width < 560 ? "File" : "This file"; tooltip: "Only show problems in the current file" }
         IconButton { visible: panel.width >= 560; icon: Icons.collapse; tooltip: "Collapse all files"; size: 30; onClicked: panel.model.setAllExpanded(false) }
-        IconButton { icon: Icons.chevron; iconRotation: 90; tooltip: "Hide panel (Ctrl+Shift+M)"; size: 30; onClicked: panel.hideRequested() }
+        IconButton { icon: Icons.chevron; iconRotation: 90; tooltip: "Hide panel" + (KeyMap.hints["view.show-problems"] || ""); size: 30; onClicked: panel.hideRequested() }
     }
     component SeverityChip: Rectangle {
         id: chip
@@ -247,7 +247,7 @@ Rectangle {
                 color: fixMouse.containsMouse ? Theme.surfaceHigh : "transparent"
                 SvgIcon { anchors.centerIn: parent; width: 15; height: 15; path: Icons.bulb; color: Theme.yellow }
                 MouseArea { id: fixMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: panel.fixRequested(row.path, row.line, row.col) }
-                Tip { text: "Quick fix (Ctrl+.)"; shown: fixMouse.containsMouse }
+                Tip { text: "Quick fix" + (KeyMap.hints["quick-fix"] || ""); shown: fixMouse.containsMouse }
             }
         }
         MouseArea {

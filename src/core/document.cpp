@@ -1,9 +1,10 @@
 #include "document.h"
+#include "snippet.h"
 #include "textsearch.h"
 #include <QDateTime>
 #include <algorithm>
 
-Document::Document(QObject *parent) : QObject(parent)
+Document::Document(QObject *parent) : QObject(parent), m_snippetRun(new SnippetRun(this))
 {
     m_cursors = {Cursor{}};
 }
@@ -798,6 +799,13 @@ void Document::redo()
     emit contentsChanged();
     emit cursorsChanged();
     setModifiedState(wasModified);
+}
+
+void Document::markUnsaved()
+{
+    const bool before = isModified();
+    m_savedPos = -1;
+    setModifiedState(before);
 }
 
 void Document::markSaved()

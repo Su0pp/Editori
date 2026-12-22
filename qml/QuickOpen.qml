@@ -5,7 +5,7 @@ import Editori.Core
 // Ctrl+P file finder, ">" command palette, ":" go to line, plus a language picker.
 Popup {
     id: root
-    property var commands: []          // [{title, keys, run}]
+    property var commands: []          // [{id, title, run}]
     property string mode: "files"      // files | commands | line | language
     property bool languagePicker: false
     property var items: []
@@ -148,7 +148,7 @@ Popup {
         } else if (t.startsWith(">")) {
             mode = "commands"
             const titles = commands.map(c => c.title)
-            items = Workspace.fuzzyFilter(titles, t.substring(1).trim()).map(h => ({ html: h.html, keys: commands[h.index].keys || "", run: commands[h.index].run }))
+            items = Workspace.fuzzyFilter(titles, t.substring(1).trim()).map(h => ({ html: h.html, keys: KeyMap.labels[commands[h.index].id] || "", run: commands[h.index].run }))
         } else if (t.startsWith(":")) {
             mode = "line"
             const parts = t.substring(1).split(/[:,]/)

@@ -18,6 +18,7 @@ public:
     enum Role { LabelRole = Qt::UserRole + 1, HtmlRole, DetailRole, KindRole, DeprecatedRole };
     struct Item {
         QString label, detail, filter, sort, insert, kind;
+        QString snippet;          // a snippet's body; `insert` is only its prefix then
         bool deprecated = false;
         bool hasEdit = false;
         Lsp::Edit edit;
@@ -27,7 +28,7 @@ public:
     explicit CompletionModel(QObject *parent = nullptr) : QAbstractListModel(parent) {}
 
     // `at` is where the request was made, `cursor` where the caret is now.
-    void show(OpenFile *file, const QJsonValue &result, TextPos at, TextPos cursor);
+    void show(OpenFile *file, const QJsonValue &result, TextPos at, TextPos cursor, const QVector<Item> &snippets = {});
     // Follows the caret: narrows the list, or closes it when the caret leaves the word.
     void cursorMoved(TextPos cursor);
     Q_INVOKABLE void close();

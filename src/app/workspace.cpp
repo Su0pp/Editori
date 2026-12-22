@@ -1,4 +1,9 @@
 #include "workspace.h"
+#include <cerrno>
+#include <csignal>
+#include <QDateTime>
+#include <QSysInfo>
+#include "snippet.h"
 #include "tokyotheme.h"
 #include "document.h"
 #include "editorgroup.h"
@@ -33,7 +38,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
 #include <QFile>
 #include <QFileInfo>
 #include <QSettings>
@@ -62,6 +69,11 @@ Workspace::Workspace(QObject *parent)
     connect(m_prefs, &Prefs::terminalShellChanged, this, [this] { m_terminals->setShell(m_prefs->terminalShell()); });
     m_terminals->setResolver([this](const QString &path, bool precise) { return findNamedFile(path, precise); });
     connect(m_terminals, &TerminalList::taskEnded, this, &Workspace::refreshFromDisk);   // it may have changed files
+    m_snippets = new Snippets(this);
+    connect(m_snippets, &Snippets::failed, this, &Workspace::setNotice);
+    const auto useSnippets = [this] { m_lang->setSnippets(m_prefs->snippets() ? m_snippets : nullptr); };
+    connect(m_prefs, &Prefs::snippetsChanged, this, useSnippets);
+    useSnippets();
     m_lang->setEnabled(m_prefs->languageServers());
     m_terminals->setShell(m_prefs->terminalShell());
     connect(this, &Workspace::activeChanged, this, [this] { m_lang->setActiveFile(currentFile()); });
@@ -73,6 +85,7 @@ Workspace::Workspace(QObject *parent)
         m_search->setRoot(rootPath());
         m_repos->setRoot(rootPath());
         m_lang->setRoot(rootPath());
+        m_snippets->setRoot(rootPath());
         m_tasks.clear();
         m_recentTasks.clear();
     });
@@ -503,6 +516,99 @@ bool Workspace::editTasks()
     return openFile(path);
 }
 
+// ---------- snippets ----------
+
+QVariantList Workspace::snippetList()
+{
+    QVariantList out;
+    m_listed.clear();
+    OpenFile *f = currentFile();
+    if (!f || f->isDiff() || f->isImage()) return out;
+    m_listed = m_snippets->forFile(f);
+    for (const Snippets::Entry &e : std::as_const(m_listed))
+        out << QVariantMap{{QStringLiteral("name"), e.name}, {QStringLiteral("prefix"), e.prefix}, {QStringLiteral("detail"), e.detail}};
+    return out;
+}
+
+bool Workspace::insertSnippet(int index)
+{
+    OpenFile *f = currentFile();
+    if (!f || f->doc()->isReadOnly() || index < 0 || index >= m_listed.size()) return false;
+    const Cursor c = f->doc()->primary();
+    f->doc()->snippetRun()->insert(c.start(), c.end(), Snippet::parse(m_listed.at(index).body, Snippets::variables(f, rootPath())));
+    return true;
+}
+
+static QString snippetFile(const OpenFile *f, bool all)
+{
+    if (all || !f) return Snippets::userDir() + QStringLiteral("/global.code-snippets");
+    const QStringList l = Snippets::languagesOf(f);
+    QString name = l.isEmpty() ? QStringLiteral("plain text") : l.first();
+    return Snippets::userDir() + QLatin1Char('/') + name + QStringLiteral(".json");
+}
+
+bool Workspace::editSnippets(bool allLanguages)
+{
+    OpenFile *f = currentFile();
+    if (!allLanguages && (!f || f->isDiff() || f->isImage())) { setNotice(tr("Open a file first: these are the snippets for its language.")); return false; }
+    const QString path = snippetFile(f, allLanguages);
+    if (!QFileInfo::exists(path)) {
+        QByteArray text =
+            "{\n"
+            "\t// Type a snippet's prefix and pick it from the list. Tab goes to the next place to fill in:\n"
+            "\t// $1, $2, ${3:with a default}, and $0 at the end. The same number twice is written at once.\n"
+            "\t// $TM_FILENAME, $CURRENT_YEAR, $CLIPBOARD and the rest of VS Code's variables work too.\n";
+        if (allLanguages) text += "\t// These are for every language. \"scope\": \"python,cpp\" limits one to some.\n";
+        text += "\t\"Example\": {\n\t\t\"prefix\": \"example\",\n\t\t\"body\": [\n\t\t\t\"Hello ${1:name},\",\n\t\t\t\"$0\"\n\t\t],\n"
+                "\t\t\"description\": \"An example to change or remove\"\n\t}\n}\n";
+        QDir().mkpath(QFileInfo(path).path());
+        QFile out(path);
+        if (!out.open(QIODevice::WriteOnly | QIODevice::NewOnly) || out.write(text) != text.size()) { setNotice(tr("Couldn't write %1.").arg(path)); return false; }
+    }
+    return openFile(path);
+}
+
+bool Workspace::saveSnippet(const QString &prefix)
+{
+    OpenFile *f = currentFile();
+    if (!f || f->isDiff() || f->isImage()) return false;
+    const Cursor c = f->doc()->primary();
+    if (!c.hasSelection()) { setNotice(tr("Select the text for the snippet first.")); return false; }
+    const QString word = prefix.trimmed();
+    if (word.isEmpty()) { setNotice(tr("A snippet needs a word to type for it.")); return false; }
+    if (!std::all_of(word.cbegin(), word.cend(), [](QChar x) { return Document::isWordChar(x); })) {   // it would never be offered
+        setNotice(tr("Use one word of letters, digits and _ for a snippet."));
+        return false;
+    }
+    // Without the indentation all its lines share, and tabs for the rest, which follow each file's own.
+    QStringList lines = f->doc()->buffer().text(c.start(), c.end()).split(QLatin1Char('\n'));
+    const QString lead = f->doc()->line(c.start().line).left(c.start().col);
+    if (lead.trimmed().isEmpty()) lines[0].prepend(lead);
+    while (lines.size() > 1 && lines.last().trimmed().isEmpty()) lines.removeLast();
+    const int width = f->doc()->tabWidth();
+    const auto indentOf = [width](const QString &l, int *chars) {
+        int cols = 0, i = 0;
+        for (; i < l.size() && (l.at(i) == QLatin1Char(' ') || l.at(i) == QLatin1Char('\t')); ++i)
+            cols += l.at(i) == QLatin1Char('\t') ? width - cols % width : 1;
+        *chars = i;
+        return cols;
+    };
+    int least = INT_MAX, chars = 0;
+    for (const QString &l : std::as_const(lines)) if (!l.trimmed().isEmpty()) least = qMin(least, indentOf(l, &chars));
+    for (QString &l : lines) {
+        if (l.trimmed().isEmpty()) { l.clear(); continue; }
+        const int cols = indentOf(l, &chars) - least;
+        l = QString(cols / width, QLatin1Char('\t')) + QString(cols % width, QLatin1Char(' ')) + Snippets::escaped(l.mid(chars));
+    }
+    const QString path = snippetFile(f, false);
+    for (OpenFile *o : std::as_const(m_files))
+        if (o->path() == path && o->isModified()) { setNotice(tr("Save %1 first: it has unsaved changes.").arg(o->name())); return false; }
+    const QString error = Snippets::add(path, word, word, lines.join(QLatin1Char('\n')));
+    m_snippets->setRoot(rootPath());   // look again right away
+    setNotice(error.isEmpty() ? tr("Saved. Type “%1” to use it.").arg(word) : error);
+    return error.isEmpty();
+}
+
 QString Workspace::findNamedFile(const QString &path, bool precise) const
 {
     QStringList dirs;
@@ -598,9 +704,37 @@ void Workspace::openFolder(const QString &pathOrUrl)
 {
     const QString path = toLocalPath(pathOrUrl);
     if (!QFileInfo(path).isDir()) { setNotice(tr("Couldn't open folder %1").arg(path)); return; }
+    const bool same = path == rootPath() && m_sessionActive;
     m_tree->setRootPath(path);
-    m_sessionActive = true;
+    if (!same) {
+        takeSessionLock();
+        m_sessionLoaded = false;
+    }
     QSettings().setValue(QStringLiteral("lastFolder"), path);
+}
+
+// With a folder open in two windows, the second doesn't touch the first one's tabs and unsaved work.
+void Workspace::takeSessionLock()
+{
+    const QString path = sessionFile() + QStringLiteral(".lock");
+    QDir().mkpath(QFileInfo(path).path());
+    m_sessionLock.reset();
+    m_sessionLock = std::make_unique<QLockFile>(path);
+    m_sessionLock->setStaleLockTime(0);   // only a crashed window's lock is taken over
+    bool mine = m_sessionLock->tryLock(0);
+    if (!mine && m_sessionLock->error() == QLockFile::LockFailedError) {
+        // Left by a crash, in a way QLockFile doesn't dare to judge: cut short, or from before the computer was renamed.
+        qint64 pid = 0;
+        QString host, app;
+        const bool readable = m_sessionLock->getLockInfo(&pid, &host, &app);
+        const bool dead = pid > 0 && ::kill(pid_t(pid), 0) != 0 && errno == ESRCH;
+        if (!readable || (host != QSysInfo::machineHostName() && dead)) {
+            QFile::remove(path);
+            mine = m_sessionLock->tryLock(0);
+        }
+    }
+    m_lockedOut = !mine && m_sessionLock->error() == QLockFile::LockFailedError;
+    m_sessionActive = !m_lockedOut;
 }
 
 QString Workspace::lastFolder() const
@@ -617,6 +751,8 @@ void Workspace::openFromCommandLine(const QString &arg)
     if (rootPath().isEmpty() || !path.startsWith(rootPath() + QLatin1Char('/')))
         openFolder(fi.absolutePath());
     m_sessionActive = false;
+    m_lockedOut = false;
+    m_sessionLock.reset();
     openFile(path);
 }
 
@@ -773,10 +909,42 @@ QString Workspace::sessionFile() const
     return ShellState::root() + QStringLiteral("/editori/sessions/") + QString::fromLatin1(id) + QStringLiteral(".json");
 }
 
-void Workspace::saveSession(const QVariantList &views, const QVariantMap &ui)
+QString Workspace::tabKey(const OpenFile *f) { return f->isUntitled() ? QStringLiteral("untitled:") + f->untitledName() : f->path(); }
+
+QString Workspace::storeUnsaved(OpenFile *f, bool ticking)
+{
+    const QString dir = sessionFile().chopped(5) + QLatin1Char('/');
+    const auto it = m_kept.constFind(f);
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (it != m_kept.cend() && QFileInfo::exists(dir + it->name)) {
+        if (it->revision == f->revision()) return it->name;
+        if (ticking && it->size > 4 * 1024 * 1024 && now - it->time < 60000) return it->name;   // a bit behind, for now
+    }
+    const QByteArray data = f->fileBytes();
+    // Named after what's in it, so a file the saved session points to is never written over.
+    const QString name = QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha1).toHex());
+    if (!QFileInfo::exists(dir + name)) {
+        if (!QDir().mkpath(dir)) return {};
+        QFile::setPermissions(dir, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        QSaveFile out(dir + name);
+        if (!out.open(QIODevice::WriteOnly)) return {};
+        out.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+        if (out.write(data) != data.size() || !out.commit()) return {};
+    }
+    m_kept.insert(f, {f->revision(), name, data.size(), now});
+    return name;
+}
+
+bool Workspace::saveSession(const QVariantList &views, const QVariantMap &ui, bool keepUnsaved, bool ticking)
 {
     m_views.clear();   // every restored tab has had its chance to ask by now
-    if (rootPath().isEmpty() || !m_sessionActive || !m_prefs->restoreSession()) return;
+    if (rootPath().isEmpty() || !m_sessionActive || !m_prefs->restoreSession()) return modifiedFiles().isEmpty();
+    // Restoring tabs was off when the folder was opened. Bring back what's stored before writing over it.
+    if (!m_sessionLoaded) restoreSession();
+    const bool anyUnsaved = !modifiedFiles().isEmpty();
+    keepUnsaved = keepUnsaved && m_prefs->keepUnsaved();
+    bool allKept = keepUnsaved || !anyUnsaved;
+    QSet<QString> used;
     QJsonArray groups;
     for (int gi = 0; gi < m_groups.size(); ++gi) {
         EditorGroup *g = m_groups.at(gi);
@@ -785,10 +953,25 @@ void Workspace::saveSession(const QVariantList &views, const QVariantMap &ui)
         int current = 0;
         for (int i = 0; i < g->count(); ++i) {
             OpenFile *f = g->fileAt(i);
-            if (f->isUntitled() || f->isDiff() || f->isGuest()) continue;
+            const bool unsaved = f->isModified();
+            if (f->isGuest() && unsaved) allKept = false;   // it belongs to another folder
+            if (f->isDiff() || f->isGuest()) continue;
+            const QString stored = unsaved && keepUnsaved ? storeUnsaved(f, ticking) : QString();
+            if (unsaved && stored.isEmpty()) allKept = false;
+            if (f->isUntitled() && stored.isEmpty()) continue;
             if (i <= g->currentIndex()) current = tabs.size();
             QJsonObject t = QJsonObject::fromVariantMap(at.value(i).toMap());
-            t.insert(QStringLiteral("path"), f->path());
+            if (f->isUntitled()) {
+                t.insert(QStringLiteral("untitled"), f->untitledName());
+                t.insert(QStringLiteral("language"), f->languageName());
+            } else {
+                t.insert(QStringLiteral("path"), f->path());
+            }
+            if (!stored.isEmpty()) {
+                t.insert(QStringLiteral("unsaved"), stored);
+                t.insert(QStringLiteral("base"), f->isStale() ? QString() : QString::fromLatin1(f->savedHash()));
+                used << stored;
+            }
             if (g->isPreview(i)) t.insert(QStringLiteral("preview"), true);
             tabs.append(t);
         }
@@ -797,11 +980,76 @@ void Workspace::saveSession(const QVariantList &views, const QVariantMap &ui)
     const QJsonObject o{{QStringLiteral("folder"), rootPath()}, {QStringLiteral("groups"), groups},
                         {QStringLiteral("active"), m_active}, {QStringLiteral("ui"), QJsonObject::fromVariantMap(ui)}};
     const QByteArray data = QJsonDocument(o).toJson(QJsonDocument::Compact);
-    if (data == m_lastSession) return;
     const QString path = sessionFile();
+    if (data == m_lastSession && QFileInfo::exists(path)) return allKept;
     QDir().mkpath(QFileInfo(path).path());
     QSaveFile f(path);   // losing a session isn't worth a message
-    if (f.open(QIODevice::WriteOnly) && f.write(data) == data.size() && f.commit()) m_lastSession = data;
+    if (!f.open(QIODevice::WriteOnly) || f.write(data) != data.size() || !f.commit()) return !anyUnsaved;
+    m_lastSession = data;
+    // Nothing points to the others any more.
+    QDir kept(path.chopped(5));
+    const QStringList files = kept.entryList(QDir::Files);
+    for (const QString &name : files) if (name.size() == 40 && !used.contains(name)) kept.remove(name);
+    return allKept;
+}
+
+QString Workspace::freeUntitledName(const QString &wanted) const
+{
+    QString name = wanted;
+    const auto taken = [&] { return std::any_of(m_files.cbegin(), m_files.cend(), [&](OpenFile *f) { return f->isUntitled() && f->untitledName() == name; }); };
+    static const QRegularExpression numbered(QStringLiteral("^Untitled-\\d+$"));
+    if (taken() && numbered.match(wanted).hasMatch()) return QStringLiteral("Untitled-%1").arg(nextUntitledNumber());
+    for (int n = 2; taken(); ++n) name = wanted + QStringLiteral(" %1").arg(n);
+    return name;
+}
+
+// Opens a tab's file with the text it had when the session was saved. Null if that text can't be read; it's then
+// moved to where nothing deletes it. `done`: those already brought back, for a file in two groups.
+OpenFile *Workspace::restoreUnsaved(const QJsonObject &tab, QStringList *changed, QHash<QString, OpenFile *> *done)
+{
+    const QString path = tab.value(QStringLiteral("path")).toString();
+    const QString untitled = tab.value(QStringLiteral("untitled")).toString();
+    const QString stored = tab.value(QStringLiteral("unsaved")).toString();
+    static const QRegularExpression hash(QStringLiteral("^[0-9a-f]{40}$"));
+    if (!hash.match(stored).hasMatch()) return nullptr;
+    const QString key = path + QLatin1Char('\n') + untitled + QLatin1Char('\n') + stored;
+    if (OpenFile *f = done->value(key)) return f;
+    const QString dir = sessionFile().chopped(5) + QLatin1Char('/');
+    QFile in(dir + stored);
+    if (!in.open(QIODevice::ReadOnly)) {
+        if (in.exists() && QFile::rename(dir + stored, dir + QStringLiteral("unread-") + stored))
+            changed->prepend(tr("the unsaved text of %1 couldn't be read and is now in %2").arg(path.isEmpty() ? untitled : QFileInfo(path).fileName(), dir + QStringLiteral("unread-") + stored));
+        return nullptr;
+    }
+    const QByteArray data = in.readAll();
+    QString error;
+    if (!path.isEmpty()) {
+        OpenFile *f = fileForPath(path, &error);
+        if (f && f->fileBytes() == data) { done->insert(key, f); return f; }
+        if (f && !f->isModified()) {
+            const bool stale = QString::fromLatin1(f->savedHash()) != tab.value(QStringLiteral("base")).toString();
+            if (f->restoreUnsaved(data, stale)) {
+                if (stale && f->isModified()) *changed << f->name();
+                done->insert(key, f);
+                return f;
+            }
+        }
+    }
+    // Gone from disk: the tab keeps its place there. Otherwise (it can't be opened, or was opened and edited
+    // here already) the text gets a tab of its own.
+    const bool open = std::any_of(m_files.cbegin(), m_files.cend(), [&](OpenFile *f) { return !path.isEmpty() && f->path() == path; });
+    const bool gone = !path.isEmpty() && !open && !QFileInfo::exists(path);
+    auto *f = new OpenFile(this);
+    f->recover(gone ? path : QString(), data);
+    if (gone) *changed << f->name();
+    else {
+        f->setUntitledName(freeUntitledName(path.isEmpty() ? untitled : QFileInfo(path).fileName() + tr(" (recovered)")));
+        const QString language = tab.value(QStringLiteral("language")).toString();
+        if (!language.isEmpty()) f->setLanguage(language);
+    }
+    adopt(f);
+    done->insert(key, f);
+    return f;
 }
 
 bool Workspace::restoreSession()
@@ -809,36 +1057,57 @@ bool Workspace::restoreSession()
     m_views.clear();
     m_sessionUi.clear();
     QFile f(sessionFile());
-    if (!m_prefs->restoreSession() || rootPath().isEmpty() || !f.open(QIODevice::ReadOnly)) return false;
+    if (!m_prefs->restoreSession() || rootPath().isEmpty()) return false;
+    m_sessionLoaded = true;
+    const QString lockedOut = m_lockedOut ? tr("This folder is open in another Editori window, which keeps its tabs and unsaved work. This window won't remember its own.") : QString();
+    if (!f.open(QIODevice::ReadOnly)) {
+        if (m_lockedOut) setNotice(lockedOut);
+        return false;
+    }
     const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+    if (o.isEmpty() && m_sessionActive) {   // damaged: whatever is stored beside it is all there is
+        QDir kept(sessionFile().chopped(5));
+        for (const QString &name : kept.entryList(QDir::Files)) if (name.size() == 40) kept.rename(name, QStringLiteral("unread-") + name);
+    }
     const QJsonArray groups = o.value(QStringLiteral("groups")).toArray();
     m_sessionUi = o.value(QStringLiteral("ui")).toObject().toVariantMap();
-    QStringList paths;
+    QStringList changed;
+    QHash<QString, OpenFile *> done;
     int gi = -1, active = 0;
     for (int i = 0; i < groups.size() && gi + 1 < kMaxGroups; ++i) {
-        QJsonArray tabs;
-        int current = 0;
         const QJsonArray all = groups.at(i)[QStringLiteral("tabs")].toArray();
+        const int wanted = groups.at(i)[QStringLiteral("current")].toInt();
+        EditorGroup *g = nullptr;
+        OpenFile *current = nullptr;
         for (int t = 0; t < all.size(); ++t) {   // files that are gone are skipped quietly
-            if (!QFileInfo(all.at(t)[QStringLiteral("path")].toString()).isFile()) continue;
-            if (t <= groups.at(i)[QStringLiteral("current")].toInt()) current = tabs.size();
-            tabs.append(all.at(t));
+            const QJsonObject tab = all.at(t).toObject();
+            const QString path = tab.value(QStringLiteral("path")).toString();
+            OpenFile *file = m_sessionActive && tab.contains(QStringLiteral("unsaved")) ? restoreUnsaved(tab, &changed, &done) : nullptr;
+            if (!file && !QFileInfo(path).isFile()) continue;
+            if (!g) {
+                ++gi;
+                if (i == o.value(QStringLiteral("active")).toInt()) active = gi;
+                if (gi >= m_groups.size()) createGroup(gi);
+                g = m_groups.at(gi);
+            }
+            m_views.insert(QString::number(gi) + QLatin1Char('|') + (file ? tabKey(file) : path), tab.toVariantMap());
+            if (file) {
+                if (g->indexOf(file) < 0) g->insertTab(g->count(), file, false);
+            } else if (openFile(path, tab.value(QStringLiteral("preview")).toBool(), gi)) {
+                file = g->fileAt(g->currentIndex());
+            }
+            if (file && (!current || t <= wanted)) current = file;
+            if (file) g->setCurrentIndex(g->indexOf(file));   // the next one opens after it
         }
-        if (tabs.isEmpty()) continue;
-        ++gi;
-        if (i == o.value(QStringLiteral("active")).toInt()) active = gi;
-        if (gi >= m_groups.size()) createGroup(gi);
-        const QString currentPath = tabs.at(current)[QStringLiteral("path")].toString();
-        for (const QJsonValue &t : tabs) {
-            const QString path = t[QStringLiteral("path")].toString();
-            m_views.insert(QString::number(gi) + QLatin1Char('|') + path, t.toObject().toVariantMap());
-            openFile(path, t[QStringLiteral("preview")].toBool(), gi);
-        }
-        for (int t = 0; t < m_groups.at(gi)->count(); ++t)
-            if (m_groups.at(gi)->fileAt(t)->path() == currentPath) m_groups.at(gi)->setCurrentIndex(t);
+        if (g && current) g->setCurrentIndex(g->indexOf(current));
     }
     for (int i = m_groups.size() - 1; i > 0; --i) if (m_groups.at(i)->count() == 0) dropGroup(i);
     clearNotice();
+    if (m_lockedOut) setNotice(lockedOut);
+    else if (!changed.isEmpty() && changed.first().contains(QLatin1String("unread-")))
+        setNotice(changed.first().at(0).toUpper() + changed.first().mid(1) + QLatin1Char('.'));
+    else if (!changed.isEmpty())
+        setNotice(tr("Changed or deleted on disk since you edited it here: %1. Your unsaved text is in the tab; saving overwrites the file.").arg(changed.join(QStringLiteral(", "))));
     m_active = qBound(0, active, int(m_groups.size()) - 1);
     emit activeChanged();
     emit sessionRestored();
@@ -848,10 +1117,10 @@ bool Workspace::restoreSession()
 QVariantMap Workspace::takeView(int group, QObject *file)
 {
     auto *f = qobject_cast<OpenFile *>(file);
-    return f ? m_views.take(QString::number(group) + QLatin1Char('|') + f->path()) : QVariantMap();
+    return f ? m_views.take(QString::number(group) + QLatin1Char('|') + tabKey(f)) : QVariantMap();
 }
 
-void Workspace::switchFolder(const QString &pathOrUrl)
+void Workspace::switchFolder(const QString &pathOrUrl, bool unsavedKept)
 {
     const QString path = toLocalPath(pathOrUrl);
     if (!QFileInfo(path).isDir()) { openFolder(path); return; }   // shows why not
@@ -859,7 +1128,7 @@ void Workspace::switchFolder(const QString &pathOrUrl)
     if (m_prefs->restoreSession()) {
         for (int g = m_groups.size() - 1; g >= 0; --g)
             for (int i = m_groups.at(g)->count() - 1; i >= 0; --i)
-                if (!m_groups.at(g)->fileAt(i)->isModified()) {
+                if (unsavedKept || !m_groups.at(g)->fileAt(i)->isModified()) {
                     const bool last = m_groups.at(g)->count() == 1;
                     closeTab(g, i);
                     if (last) break;   // closing it may have removed the group
@@ -950,15 +1219,13 @@ void Workspace::release(OpenFile *f)
 {
     if (!f || refCount(f) > 0) return;
     m_files.removeAll(f);
+    m_kept.remove(f);
     m_lang->detach(f);
     f->deleteLater();
 }
 
-OpenFile *Workspace::fileForPath(const QString &path, QString *error)
+void Workspace::adopt(OpenFile *f)
 {
-    for (OpenFile *f : m_files) if (f->path() == path) return f;
-    auto *f = new OpenFile(this);
-    if (!f->load(path, error)) { delete f; return nullptr; }
     connect(f, &OpenFile::diskNotice, this, &Workspace::setNotice);
     watchFile(f);
     connect(f, &OpenFile::modifiedChanged, this, [this, f] {
@@ -972,6 +1239,14 @@ OpenFile *Workspace::fileForPath(const QString &path, QString *error)
     f->doc()->setAutoClosing(m_prefs->autoClose());
     m_files.append(f);
     m_lang->attach(f);
+}
+
+OpenFile *Workspace::fileForPath(const QString &path, QString *error)
+{
+    for (OpenFile *f : m_files) if (f->path() == path) return f;
+    auto *f = new OpenFile(this);
+    if (!f->load(path, error)) { delete f; return nullptr; }
+    adopt(f);
     return f;
 }
 
@@ -1025,10 +1300,7 @@ void Workspace::newFile()
 {
     auto *f = new OpenFile(this);
     f->setUntitledName(QStringLiteral("Untitled-%1").arg(nextUntitledNumber()));
-    connect(f, &OpenFile::diskNotice, this, &Workspace::setNotice);
-    f->applyIndent(m_prefs->indent());
-    f->doc()->setAutoClosing(m_prefs->autoClose());
-    m_files.append(f);
+    adopt(f);
     EditorGroup *g = activeGroup();
     g->insertTab(g->currentIndex() + 1, f, false);
     emit activeChanged();

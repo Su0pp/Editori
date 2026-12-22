@@ -41,8 +41,8 @@ Rectangle {
             anchors.fill: parent
             anchors.margins: 4
             Repeater {
-                model: [["files", "Files", Icons.folder, "Files (Ctrl+Shift+E)"], ["search", "Search", Icons.search, "Search in files (Ctrl+Shift+F)"],
-                        ["git", "Git", Icons.git, "Source control (Ctrl+Shift+G)"]]
+                model: [["files", "Files", Icons.folder, "Files" + (KeyMap.hints["view.show-files"] || "")], ["search", "Search", Icons.search, "Search in files" + (KeyMap.hints["search.find-in-files"] || "")],
+                        ["git", "Git", Icons.git, "Source control" + (KeyMap.hints["view.show-source-control"] || "")]]
                 delegate: Item {
                     required property var modelData
                     width: (switcher.width - 8) / 3
@@ -240,7 +240,7 @@ Rectangle {
         IconButton { icon: Icons.newFile; tooltip: "New file"; size: 28; onClicked: root.startNew(root.targetDir(), false) }
         IconButton { icon: Icons.newFolder; tooltip: "New folder"; size: 28; onClicked: root.startNew(root.targetDir(), true) }
         IconButton { icon: Icons.collapse; tooltip: "Collapse all folders"; size: 28; onClicked: Workspace.fileTree.collapseAll() }
-        IconButton { icon: Icons.folder; tooltip: "Open folder (Ctrl+O)"; size: 28; onClicked: root.openFolderRequested() }
+        IconButton { icon: Icons.folder; tooltip: "Open folder" + (KeyMap.hints["file.open-folder"] || ""); size: 28; onClicked: root.openFolderRequested() }
     }
 
     ListView {
@@ -488,7 +488,7 @@ Rectangle {
         Text {
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
-            text: "Ctrl+O"
+            text: KeyMap.labels["file.open-folder"] || ""
             color: Theme.comment
             font.family: Theme.uiFont
             font.pixelSize: 12

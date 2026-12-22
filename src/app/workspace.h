@@ -1,10 +1,14 @@
 #pragma once
 #include <QHash>
+#include <QHash>
+#include <QLockFile>
 #include <QObject>
+#include <memory>
 #include <QVariant>
 #include <QVector>
 #include "filetreemodel.h"
 #include "tasks.h"
+#include "snippets.h"
 
 class EditorGroup;
 class GroupListModel;
@@ -126,6 +130,15 @@ public:
     // Opens the folder's own list, writing an example first if there's none.
     Q_INVOKABLE bool editTasks();
 
+    // ----- snippets -----
+    // The ones for the current file: [{name, prefix, detail}]; insertSnippet() takes a place in this list.
+    Q_INVOKABLE QVariantList snippetList();
+    Q_INVOKABLE bool insertSnippet(int index);
+    // Opens the user's own snippets for the current file's language, or for all, starting them if needed.
+    Q_INVOKABLE bool editSnippets(bool allLanguages);
+    // Keeps the selected lines as a snippet of the user's own.
+    Q_INVOKABLE bool saveSnippet(const QString &prefix);
+
     // Fuzzy-filters display strings; returns [{index, html}] best first.
     Q_INVOKABLE QVariantList fuzzyFilter(const QStringList &items, const QString &query) const;
     Q_INVOKABLE void setNotice(const QString &n);
@@ -144,14 +157,17 @@ public:
 
     // ----- sessions: which files a folder had open, and where you were in them -----
     // `views` is [[{line, col, y} per tab] per group]; `ui` is whatever the window wants back.
-    Q_INVOKABLE void saveSession(const QVariantList &views, const QVariantMap &ui);
+    // `ticking`: it's only the regular save, which goes easy on very large files.
+    // Returns whether all unsaved work is stored with it, to come back next time. `keepUnsaved` off forgets it.
+    Q_INVOKABLE bool saveSession(const QVariantList &views, const QVariantMap &ui, bool keepUnsaved = true, bool ticking = false);
     // Reopens the folder's tabs. False if there was nothing to restore.
     Q_INVOKABLE bool restoreSession();
     Q_INVOKABLE QVariantMap sessionUi() const { return m_sessionUi; }
     // Where a restored tab was; each answer is given once.
     Q_INVOKABLE QVariantMap takeView(int group, QObject *file);
     // Opens another folder: closes the saved tabs (unsaved ones stay) and restores that folder's.
-    Q_INVOKABLE void switchFolder(const QString &pathOrUrl);
+    // `unsavedKept`: saveSession() just stored the unsaved ones, so their tabs go too and return with their folder.
+    Q_INVOKABLE void switchFolder(const QString &pathOrUrl, bool unsavedKept = false);
 
 signals:
     void rootChanged();
@@ -174,8 +190,21 @@ private:
     static QString toLocalPath(const QString &pathOrUrl);
 
     QString findNamedFile(const QString &path, bool precise) const;   // for names in terminal output
+    Snippets *m_snippets;
+    QVector<Snippets::Entry> m_listed;   // snippets, as last listed
     QVector<Tasks::Task> m_tasks;       // as last listed
     QStringList m_recentTasks;          // ids, last used first
+    void adopt(OpenFile *f);   // an open file's connections and settings
+    static QString tabKey(const OpenFile *f);
+    QString freeUntitledName(const QString &wanted) const;
+    QString storeUnsaved(OpenFile *f, bool ticking);   // the name it's kept under, or empty if that failed
+    OpenFile *restoreUnsaved(const QJsonObject &tab, QStringList *changed, QHash<QString, OpenFile *> *done);
+    void takeSessionLock();
+    bool m_sessionLoaded = false;   // what was stored for this folder has been looked at, so it may be replaced
+    bool m_lockedOut = false;       // another window has this folder's session
+    struct Kept { int revision; QString name; qint64 size; qint64 time; };
+    QHash<OpenFile *, Kept> m_kept;
+    std::unique_ptr<QLockFile> m_sessionLock;   // held by the one window that saves this folder's session
     QString sessionFile() const;
     QString relocate(const QString &from, const QString &to);
     void closeEverywhere(OpenFile *f);

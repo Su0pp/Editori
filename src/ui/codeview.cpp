@@ -1,4 +1,5 @@
 #include "codeview.h"
+#include "snippet.h"
 #include "highlighter.h"
 #include "conflicts.h"
 #include "textsearch.h"
@@ -130,6 +131,7 @@ void CodeView::setDocumentObject(QObject *o)
             updateMetrics();
             update();
         });
+        connect(m_doc->snippetRun(), &SnippetRun::changed, this, [this] { update(); });
         connect(m_doc, &Document::indentChanged, this, [this] { invalidateLayouts(); update(); });
         connect(m_doc, &Document::reset, this, [this] {
             m_saved = {Cursor{}};
@@ -612,6 +614,16 @@ void CodeView::paint(QPainter *p)
         p->setPen(guide);
     }
 
+    // The places of a snippet still to be filled in.
+    if (m_doc->snippetRun()->active() && ownsCursors()) {
+        for (const SnippetRun::Place &s : m_doc->snippetRun()->places()) {
+            if (s.a.line != s.b.line || s.a.line < first || s.a.line > last) continue;
+            const qreal x0 = tx + xForPos(s.a), x1 = tx + xForPos(s.b);
+            const QRectF r(x0 - 1, s.a.line * m_lineHeight - m_contentY + 2, qMax<qreal>(3, x1 - x0 + 2), m_lineHeight - 4);
+            roundedRect(p, r, 4, tinted(TokyoTheme::Blue, s.number == m_doc->snippetRun()->current() ? 46 : 26));
+        }
+    }
+
     // Selections.
     for (const Cursor &c : cursors) {
         if (!c.hasSelection()) continue;
@@ -856,12 +868,18 @@ bool CodeView::runAction(const QString &name)
 {
     if (!m_doc) return false;
     claimCursors();
+    restartBlink();
+    endHover();
     Document &d = *m_doc;
     if (name == QLatin1String("undo")) d.undo();
     else if (name == QLatin1String("redo")) d.redo();
     else if (name == QLatin1String("selectAll")) d.selectAll();
     else if (name == QLatin1String("toggleComment")) { if (m_hl) d.toggleLineComment(m_hl->lineCommentMarker()); }
     else if (name == QLatin1String("duplicateLineDown")) d.duplicateLines(1);
+    else if (name == QLatin1String("duplicateLineUp")) d.duplicateLines(-1);
+    else if (name == QLatin1String("addCursorAbove")) d.addCursorAbove();
+    else if (name == QLatin1String("addCursorBelow")) d.addCursorBelow();
+    else if (name == QLatin1String("selectLine")) d.selectLines(d.primary().start().line, d.primary().end().line);
     else if (name == QLatin1String("moveLineUp")) d.moveLines(-1);
     else if (name == QLatin1String("moveLineDown")) d.moveLines(1);
     else if (name == QLatin1String("deleteLine")) d.deleteLines();
@@ -958,7 +976,7 @@ void CodeView::keyPressEvent(QKeyEvent *e)
         default: break;
         }
     }
-    if (ctrl && !alt && !shift && key == Qt::Key_Space) { emit completionRequested(); return; }
+    if (m_commandKeys && ctrl && !alt && !shift && key == Qt::Key_Space) { emit completionRequested(); return; }
     if (key == Qt::Key_Escape) emit escapePressed();
 
     auto move = [&](Document::Move m) { d.moveCursors(m, shift); };
@@ -967,12 +985,14 @@ void CodeView::keyPressEvent(QKeyEvent *e)
     case Qt::Key_Left: move(ctrl ? Document::WordLeft : Document::Left); return;
     case Qt::Key_Right: move(ctrl ? Document::WordRight : Document::Right); return;
     case Qt::Key_Up:
+        if (!m_commandKeys && (alt || (ctrl && shift))) { e->ignore(); return; }
         if (alt && shift) { d.duplicateLines(-1); return; }
         if (alt) { d.moveLines(-1); return; }
         if (ctrl && shift) { d.addCursorAbove(); return; }
         if (ctrl) { scrollToTarget(m_targetY - m_lineHeight, true); return; }
         move(Document::Up); return;
     case Qt::Key_Down:
+        if (!m_commandKeys && (alt || (ctrl && shift))) { e->ignore(); return; }
         if (alt && shift) { d.duplicateLines(1); return; }
         if (alt) { d.moveLines(1); return; }
         if (ctrl && shift) { d.addCursorBelow(); return; }
@@ -983,6 +1003,7 @@ void CodeView::keyPressEvent(QKeyEvent *e)
     case Qt::Key_PageUp: move(Document::PageUp); return;
     case Qt::Key_PageDown: move(Document::PageDown); return;
     case Qt::Key_Escape:
+        d.snippetRun()->end();
         if (d.cursors().size() > 1 || d.primary().hasSelection()) { d.collapseToPrimary(); return; }
         e->ignore(); return;
     case Qt::Key_Return: case Qt::Key_Enter:
@@ -996,8 +1017,8 @@ void CodeView::keyPressEvent(QKeyEvent *e)
         if (shift && !ctrl) { copy(true); return; }
         if (ctrl && !d.primary().hasSelection()) { d.moveCursors(Document::WordRight, true); d.deleteSelections(); return; }
         d.del(); return;
-    case Qt::Key_Tab: d.indent(); return;
-    case Qt::Key_Backtab: d.outdent(); return;
+    case Qt::Key_Tab: if (!d.snippetRun()->step(1)) d.indent(); return;
+    case Qt::Key_Backtab: if (!d.snippetRun()->step(-1)) d.outdent(); return;
     case Qt::Key_Insert:
         if (ctrl) { copy(false); return; }
         if (shift) { pasteClipboard(); return; }
@@ -1007,18 +1028,17 @@ void CodeView::keyPressEvent(QKeyEvent *e)
 
     if (ctrl && !alt) {
         switch (key) {
-        case Qt::Key_A: d.selectAll(); return;
         case Qt::Key_C: copy(false); return;
         case Qt::Key_X: copy(true); return;
         case Qt::Key_V: pasteClipboard(); return;
+        default: break;
+        }
+        if (m_commandKeys) switch (key) {
+        case Qt::Key_A: d.selectAll(); return;
         case Qt::Key_Z: if (shift) d.redo(); else d.undo(); return;
         case Qt::Key_Y: d.redo(); return;
         case Qt::Key_D: d.addCursorAtNextOccurrence(); return;
-        case Qt::Key_L: {
-            const Cursor c = d.primary();
-            d.selectLines(c.start().line, c.end().line > c.start().line && c.end().col == 0 ? c.end().line : c.end().line);
-            return;
-        }
+        case Qt::Key_L: runAction(QStringLiteral("selectLine")); return;
         case Qt::Key_K: if (shift) { d.deleteLines(); return; } break;
         case Qt::Key_Slash: case Qt::Key_NumberSign:
             if (m_hl) d.toggleLineComment(m_hl->lineCommentMarker());

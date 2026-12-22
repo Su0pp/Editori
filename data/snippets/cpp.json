@@ -1,0 +1,129 @@
+{
+	"For": {
+		"prefix": "for",
+		"body": [
+			"for (int ${1:i} = 0; ${1:i} < ${2:n}; ++${1:i}) {",
+			"\t$0",
+			"}"
+		],
+		"description": "Counting loop"
+	},
+	"If": {
+		"prefix": "if",
+		"body": [
+			"if (${1:condition}) {",
+			"\t$0",
+			"}"
+		],
+		"description": "if"
+	},
+	"If else": {
+		"prefix": "ife",
+		"body": [
+			"if (${1:condition}) {",
+			"\t$2",
+			"} else {",
+			"\t$0",
+			"}"
+		],
+		"description": "if … else"
+	},
+	"While": {
+		"prefix": "while",
+		"body": [
+			"while (${1:condition}) {",
+			"\t$0",
+			"}"
+		],
+		"description": "while loop"
+	},
+	"Switch": {
+		"prefix": "switch",
+		"body": [
+			"switch (${1:value}) {",
+			"case ${2:x}:",
+			"\t$0",
+			"\tbreak;",
+			"default:",
+			"\tbreak;",
+			"}"
+		],
+		"description": "switch"
+	},
+	"Struct": {
+		"prefix": "struct",
+		"body": [
+			"struct ${1:Name} {",
+			"\t$0",
+			"};"
+		],
+		"description": "struct"
+	},
+	"Main": {
+		"prefix": "main",
+		"body": [
+			"int main(int argc, char *argv[])",
+			"{",
+			"\t$0",
+			"\treturn 0;",
+			"}"
+		],
+		"description": "Main function"
+	},
+	"Range for": {
+		"prefix": "forr",
+		"body": [
+			"for (const auto &${1:item} : ${2:items}) {",
+			"\t$0",
+			"}"
+		],
+		"description": "for over a range"
+	},
+	"Class": {
+		"prefix": "class",
+		"body": [
+			"class ${1:Name} {",
+			"public:",
+			"\t${1:Name}();",
+			"\t$0",
+			"",
+			"private:",
+			"};"
+		],
+		"description": "Class"
+	},
+	"Lambda": {
+		"prefix": "lambda",
+		"body": [
+			"[${1:&}](${2}) { $0 }"
+		],
+		"description": "Lambda"
+	},
+	"Try": {
+		"prefix": "try",
+		"body": [
+			"try {",
+			"\t$1",
+			"} catch (const ${2:std::exception} &${3:e}) {",
+			"\t$0",
+			"}"
+		],
+		"description": "try … catch"
+	},
+	"Qt connect": {
+		"prefix": "connect",
+		"body": [
+			"connect(${1:sender}, &${2:Class}::${3:signal}, this, [this] {",
+			"\t$0",
+			"});"
+		],
+		"description": "Qt signal to a lambda"
+	},
+	"Qt property": {
+		"prefix": "qprop",
+		"body": [
+			"Q_PROPERTY(${1:int} ${2:name} READ ${2:name} WRITE ${3:setName} NOTIFY ${2:name}Changed)"
+		],
+		"description": "Qt property"
+	}
+}

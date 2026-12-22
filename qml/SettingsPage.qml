@@ -7,6 +7,7 @@ Item {
     property bool open: false
     signal closed()
     signal fontPickerRequested()
+    signal shortcutsRequested()
 
     visible: card.opacity > 0
     function show() { open = true; flick.contentY = 0; page.forceActiveFocus() }
@@ -198,6 +199,20 @@ Item {
                     ToggleSwitch { checked: Prefs.autoClose; onToggled: Prefs.autoClose = !Prefs.autoClose }
                 }
                 Setting {
+                    icon: Icons.box
+                    title: "Suggest snippets"
+                    subtitle: "Editori's, your own and the project's, in the completion list"
+                    onClicked: Prefs.snippets = !Prefs.snippets
+                    ToggleSwitch { checked: Prefs.snippets; onToggled: Prefs.snippets = !Prefs.snippets }
+                }
+                Setting {
+                    icon: Icons.keyboard
+                    title: "Keyboard shortcuts"
+                    subtitle: KeyMap.altered.length === 0 ? "See and change them" : KeyMap.altered.length + " changed"
+                    onClicked: page.shortcutsRequested()
+                    PillButton { kind: "tonal"; implicitHeight: 36; text: "Change"; activeFocusOnTab: true; onClicked: page.shortcutsRequested() }
+                }
+                Setting {
                     icon: Icons.bolt
                     title: "Language servers"
                     subtitle: "Completion, errors, navigation and formatting"
@@ -247,12 +262,19 @@ Item {
                 Section { text: "Startup" }
                 Setting {
                     first: true
-                    last: true
                     icon: Icons.refresh
                     title: "Restore tabs"
                     subtitle: "Reopen a folder's files, splits and cursor positions"
                     onClicked: Prefs.restoreSession = !Prefs.restoreSession
                     ToggleSwitch { checked: Prefs.restoreSession; onToggled: Prefs.restoreSession = !Prefs.restoreSession }
+                }
+                Setting {
+                    last: true
+                    icon: Icons.save
+                    title: "Keep unsaved changes when closing"
+                    subtitle: Prefs.restoreSession ? "They're back in their tabs next time, without being saved to the files" : "Needs Restore tabs"
+                    onClicked: Prefs.keepUnsaved = !Prefs.keepUnsaved
+                    ToggleSwitch { checked: Prefs.keepUnsaved && Prefs.restoreSession; onToggled: Prefs.keepUnsaved = !Prefs.keepUnsaved }
                 }
 
                 Section { text: "About" }

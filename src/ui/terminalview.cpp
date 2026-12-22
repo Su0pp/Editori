@@ -99,6 +99,7 @@ void TerminalView::setFontSize(qreal s)
 
 void TerminalView::updateMetrics()
 {
+    m_iconWidths.clear();
     const QFontMetricsF fm(m_font);
     m_cw = fm.horizontalAdvance(QLatin1Char('M'));
     m_lh = qCeil(fm.height() * 1.18);
@@ -284,6 +285,18 @@ bool TerminalView::isSelected(int absLine, int col) const
     return !(p < a) && p < b;
 }
 
+// How far an icon reaches to the right of where it is drawn.
+qreal TerminalView::iconWidth(uint cp, const QFont &font)
+{
+    const auto it = m_iconWidths.constFind(cp);
+    if (it != m_iconWidths.cend()) return it.value();
+    const QFontMetricsF fm(font);
+    const QString s = QString::fromUcs4(reinterpret_cast<const char32_t *>(&cp), 1);
+    const qreal w = fm.tightBoundingRect(s).right();
+    m_iconWidths.insert(cp, w);
+    return w;
+}
+
 void TerminalView::paint(QPainter *p)
 {
     if (!m_session) return;
@@ -295,35 +308,59 @@ void TerminalView::paint(QPainter *p)
     QFont italic = m_font; italic.setItalic(true);
     QFont boldItalic = bold; boldItalic.setItalic(true);
 
+    QVector<TerminalSession::Cell> line;
     for (int r = 0; r < rows; ++r) {
         const int src = sourceRow(r);
         const int abs = sb + src;
         const qreal y = kPad + r * m_lh;
-        int c = 0;
-        while (c < cols) {
-            const TerminalSession::Cell cell = m_session->cell(src, c);
-            if (cell.width == 0) { ++c; continue; }
+        line.resize(cols);
+        for (int c = 0; c < cols; ++c) line[c] = m_session->cell(src, c);
+        const auto colors = [&](int c) {   // {text, background}; no background when it's the terminal's own
+            const TerminalSession::Cell &cell = line.at(c);
+            QColor fg = cell.fg, bg = cell.defaultBg ? QColor() : cell.bg;
+            if (cell.reverse) { fg = cell.defaultBg ? defBg : cell.bg; bg = cell.fg; }
+            if (isSelected(abs, c)) bg = m_selectionColor;
+            return QPair<QColor, QColor>(fg, bg);
+        };
+        // All backgrounds first: an icon may be wider than its cell and reach over the next one.
+        for (int c = 0; c < cols; ++c) {
+            const int w = qMax(1, line.at(c).width);
+            if (line.at(c).width == 0) continue;
+            const QColor bg = colors(c).second;
+            if (!bg.isValid()) continue;   // snap to whole pixels so adjacent cells leave no seams
+            const int x0 = qRound(kPad + c * m_cw), x1 = qRound(kPad + (c + w) * m_cw);
+            const int y0 = qRound(y), y1 = qRound(y + m_lh);
+            p->fillRect(QRect(x0, y0, x1 - x0, y1 - y0), bg);
+        }
+        for (int c = 0; c < cols; ++c) {
+            const TerminalSession::Cell &cell = line.at(c);
+            if (cell.width == 0) continue;
             const int w = qMax(1, cell.width);
-            QColor fg = cell.fg, bg = cell.bg;
-            bool paintBg = !cell.defaultBg;
-            if (cell.reverse) { std::swap(fg, bg); paintBg = true; if (cell.defaultBg) fg = defBg; }
             const qreal x = kPad + c * m_cw;
-            if (isSelected(abs, c)) { bg = m_selectionColor; paintBg = true; }
-            if (paintBg) {  // snap to whole pixels so adjacent cells leave no seams
-                const int x0 = qRound(x), x1 = qRound(kPad + (c + w) * m_cw);
-                const int y0 = qRound(y), y1 = qRound(y + m_lh);
-                p->fillRect(QRect(x0, y0, x1 - x0, y1 - y0), bg);
-            }
+            const QColor fg = colors(c).first;
             if (!cell.text.isEmpty() && cell.text != QLatin1String(" ")) {
                 const uint cp = cell.text.size() <= 2 ? cell.text.toUcs4().value(0) : 0;
                 if (!drawBuiltinGlyph(p, cp, cellRect(r, c, w), fg)) {
                     p->setFont(cell.bold && cell.italic ? boldItalic : cell.bold ? bold : cell.italic ? italic : m_font);
                     p->setPen(fg);
-                    p->drawText(QPointF(x, y + m_ascent), cell.text);
+                    // Icons are often wider than a cell. They may use an empty one after them, and shrink otherwise.
+                    const bool icon = (cp >= 0xE000 && cp <= 0xF8FF) || cp >= 0xF0000;
+                    const bool room = c + w < cols && line.at(c + w).width != 0 && (line.at(c + w).text.isEmpty() || line.at(c + w).text == QLatin1String(" "));
+                    const qreal space = (w + (room ? 1 : 0)) * m_cw;
+                    const qreal need = icon ? iconWidth(cp, p->font()) : 0;
+                    if (need > space + 0.5) {
+                        const qreal k = space / need;
+                        p->save();
+                        p->translate(x, y + m_lh / 2);
+                        p->scale(k, k);
+                        p->drawText(QPointF(0, m_ascent - m_lh / 2), cell.text);
+                        p->restore();
+                    } else {
+                        p->drawText(QPointF(x, y + m_ascent), cell.text);
+                    }
                 }
             }
             if (cell.underline) p->fillRect(QRectF(x, y + m_lh - 2, m_cw * w, 1.2), fg);
-            c += w;
         }
     }
 
@@ -366,34 +403,6 @@ void TerminalView::paint(QPainter *p)
 
 // Keys the application keeps while the terminal has focus. This mirrors the window shortcuts in
 // Main.qml that make sense from a terminal; every other key (Ctrl+W, Ctrl+R, Ctrl+_ ...) goes to the shell.
-bool TerminalView::isAppShortcut(const QKeyEvent *e)
-{
-    const auto mods = e->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
-    const int k = e->key();
-    if (mods & Qt::MetaModifier) return true;
-    if (k == Qt::Key_F1 && mods == Qt::NoModifier) return true;
-    if (mods == Qt::ControlModifier) {
-        switch (k) {
-        case Qt::Key_P: case Qt::Key_B: case Qt::Key_Q: case Qt::Key_Comma: case Qt::Key_Tab:
-        case Qt::Key_PageUp: case Qt::Key_PageDown: case Qt::Key_1: case Qt::Key_2: case Qt::Key_3:
-        case Qt::Key_QuoteLeft: case Qt::Key_Odiaeresis: case Qt::Key_AsciiTilde:
-            return true;
-        default: return false;
-        }
-    }
-    if (mods == (Qt::ControlModifier | Qt::ShiftModifier)) {
-        switch (k) {
-        case Qt::Key_P: case Qt::Key_F: case Qt::Key_E: case Qt::Key_G: case Qt::Key_M: case Qt::Key_B: case Qt::Key_5: case Qt::Key_Percent: case Qt::Key_Backtab: case Qt::Key_Tab:
-        case Qt::Key_QuoteLeft: case Qt::Key_AsciiTilde: case Qt::Key_Odiaeresis:
-            return true;
-        default: return false;
-        }
-    }
-    if (mods == (Qt::ControlModifier | Qt::AltModifier))
-        return k == Qt::Key_Left || k == Qt::Key_Right;
-    return false;
-}
-
 static bool isZoomKey(const QKeyEvent *e)
 {
     const auto mods = e->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier);
@@ -402,29 +411,12 @@ static bool isZoomKey(const QKeyEvent *e)
     return k == Qt::Key_Equal || k == Qt::Key_Plus || (mods == Qt::ControlModifier && (k == Qt::Key_Minus || k == Qt::Key_0));
 }
 
-bool TerminalView::event(QEvent *e)
-{
-    if (e->type() == QEvent::ShortcutOverride) {
-        auto *ke = static_cast<QKeyEvent *>(e);
-        // A task that has ended has no use for F5, which runs it again.
-        const bool over = m_session && m_session->isTask() && !m_session->isRunning() && ke->key() == Qt::Key_F5 && ke->modifiers() == Qt::NoModifier;
-        if (!over && !isAppShortcut(ke)) { ke->accept(); return true; }
-        ke->ignore();
-        return false;
-    }
-    return QQuickPaintedItem::event(e);
-}
-
 void TerminalView::keyPressEvent(QKeyEvent *e)
 {
     if (!m_session) { e->ignore(); return; }
     const auto mods = e->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier);
     if (e->key() == Qt::Key_Control) updateLink(e->modifiers() | Qt::ControlModifier);
     else if (e->key() == Qt::Key_Shift) updateLink(e->modifiers() | Qt::ShiftModifier);
-    if (m_inSplit && mods == Qt::AltModifier && (e->key() == Qt::Key_Left || e->key() == Qt::Key_Right)) {
-        emit paneRequested(e->key() == Qt::Key_Left ? -1 : 1);
-        return;
-    }
     if (mods == (Qt::ControlModifier | Qt::ShiftModifier) && e->key() == Qt::Key_C) { copySelection(); return; }
     if (mods == (Qt::ControlModifier | Qt::ShiftModifier) && e->key() == Qt::Key_V) { paste(); return; }
     if (mods == Qt::ShiftModifier && e->key() == Qt::Key_Insert) { paste(); return; }
@@ -435,7 +427,7 @@ void TerminalView::keyPressEvent(QKeyEvent *e)
         else setFontSize(fontSize() + (e->key() == Qt::Key_Minus ? -1 : 1));
         return;
     }
-    if (isAppShortcut(e)) { e->ignore(); return; }
+    if (e->modifiers() & Qt::MetaModifier) { e->ignore(); return; }   // the desktop's
     if (e->key() == Qt::Key_Shift || e->key() == Qt::Key_Control || e->key() == Qt::Key_Alt
         || e->key() == Qt::Key_Meta || e->key() == Qt::Key_AltGr || e->key() == Qt::Key_CapsLock) return;
     setScrollOffset(0);

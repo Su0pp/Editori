@@ -10,6 +10,7 @@
 
 class CompletionModel;
 class ProblemModel;
+class Snippets;
 class LspClient;
 class OpenFile;
 
@@ -49,6 +50,8 @@ public:
     void setServerForSuffix(const QString &suffix, const Lsp::ServerSpec &spec) { m_overrides.insert(suffix, spec); }
 
     QObject *completionObject() const;
+    // Snippets to offer along with the server's suggestions, and where there's no server.
+    void setSnippets(Snippets *s) { m_snippets = s; }
     CompletionModel *completion() const { return m_completion; }
     int revision() const { return m_revision; }
     int errorCount() const { return m_errors; }
@@ -154,7 +157,10 @@ private:
     QJsonObject caretParams(OpenFile *f) const;
     QJsonObject docId(OpenFile *f) const;
     void onCaret(OpenFile *f);
-    void requestCompletion(OpenFile *f, int triggerKind, const QString &ch);
+    bool offerSnippets(OpenFile *f, bool asked);   // on their own
+    QMetaObject::Connection m_looseCaret;   // of a file without a server, while its list is open
+    Snippets *m_snippets = nullptr;         // null while turned off
+    void requestCompletion(OpenFile *f, int triggerKind, const QString &ch, bool asked = false);
     void requestSignature(OpenFile *f);
     void showLocations(OpenFile *from, const QString &title, const QVector<Lsp::Location> &locs, bool jumpIfSingle);
     // All or nothing: returns why it wasn't done, or nothing. `oldName` is set for renames.

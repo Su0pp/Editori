@@ -18,6 +18,8 @@ Prefs::Prefs(QObject *parent) : QObject(parent)
     setAutoClose(load("autoClose", m_autoClose).toBool());
     setFormatOnSave(load("formatOnSave", m_formatOnSave).toBool());
     setSaveBeforeTask(load("saveBeforeTask", m_saveBeforeTask).toBool());
+    setKeepUnsaved(load("keepUnsaved", m_keepUnsaved).toBool());
+    setSnippets(load("snippets", m_snippets).toBool());
     setLanguageServers(load("languageServers", m_languageServers).toBool());
     setRestoreSession(load("restoreSession", m_restoreSession).toBool());
     setTerminalFontSize(load("terminalFontSize", m_terminalFontSize).toDouble());
@@ -45,6 +47,8 @@ void Prefs::reset()
     setAutoClose(true);
     setFormatOnSave(false);
     setSaveBeforeTask(true);
+    setKeepUnsaved(true);
+    setSnippets(true);
     setLanguageServers(true);
     setRestoreSession(true);
     setTerminalFontSize(10.5);
@@ -137,6 +141,22 @@ void Prefs::setSaveBeforeTask(bool v)
     m_saveBeforeTask = v;
     store("saveBeforeTask", v);
     emit saveBeforeTaskChanged();
+}
+
+void Prefs::setKeepUnsaved(bool v)
+{
+    if (v == m_keepUnsaved) return;
+    m_keepUnsaved = v;
+    store("keepUnsaved", v);
+    emit keepUnsavedChanged();
+}
+
+void Prefs::setSnippets(bool v)
+{
+    if (v == m_snippets) return;
+    m_snippets = v;
+    store("snippets", v);
+    emit snippetsChanged();
 }
 
 void Prefs::setFormatOnSave(bool v)

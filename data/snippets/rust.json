@@ -1,0 +1,63 @@
+{
+	"Function": {
+		"prefix": "fn",
+		"body": [
+			"fn ${1:name}(${2}) {",
+			"\t$0",
+			"}"
+		],
+		"description": "Function"
+	},
+	"Struct": {
+		"prefix": "struct",
+		"body": [
+			"#[derive(Debug)]",
+			"struct ${1:Name} {",
+			"\t$0",
+			"}"
+		],
+		"description": "struct"
+	},
+	"Impl": {
+		"prefix": "impl",
+		"body": [
+			"impl ${1:Name} {",
+			"\t$0",
+			"}"
+		],
+		"description": "impl"
+	},
+	"Match": {
+		"prefix": "match",
+		"body": [
+			"match ${1:value} {",
+			"\t${2:_} => $0,",
+			"}"
+		],
+		"description": "match"
+	},
+	"For": {
+		"prefix": "for",
+		"body": [
+			"for ${1:item} in ${2:items} {",
+			"\t$0",
+			"}"
+		],
+		"description": "for loop"
+	},
+	"Tests": {
+		"prefix": "tests",
+		"body": [
+			"#[cfg(test)]",
+			"mod tests {",
+			"\tuse super::*;",
+			"",
+			"\t#[test]",
+			"\tfn ${1:works}() {",
+			"\t\t$0",
+			"\t}",
+			"}"
+		],
+		"description": "Test module"
+	}
+}

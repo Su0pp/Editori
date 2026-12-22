@@ -85,7 +85,7 @@ Rectangle {
                 Layout.rightMargin: 10
                 visible: Workspace.groupCount < 3
                 icon: Icons.split
-                tooltip: "Split editor (Ctrl+\\)"
+                tooltip: "Split editor" + (KeyMap.hints["view.split-editor-right"] || "")
                 size: 34
                 onClicked: { Workspace.focusGroup(panel.groupIndex); panel.splitRequested() }
             }
@@ -131,7 +131,7 @@ Rectangle {
                     visible: index === panel.group.currentIndex
                     Component.onCompleted: {
                         const v = Workspace.takeView(panel.groupIndex, file)
-                        if (v.path !== undefined) code.restoreView(v.line || 0, v.col || 0, v.y || 0)
+                        if (v.path !== undefined || v.untitled !== undefined) code.restoreView(v.line || 0, v.col || 0, v.y || 0)
                     }
                     readonly property var picture: pictureLoader.item
                     Loader {
@@ -162,6 +162,7 @@ Rectangle {
                         findController: findCtl
                         gitGutter: ed.file.gitGutter
                         diagnostics: ed.file.isDiff ? null : ed.file.diagnostics
+                        commandKeys: false
                         popupOpen: completionPopup.shown || fixPopup.visible
                         onTyped: (text) => Workspace.lang.typed(ed.file, text)
                         onCompletionRequested: Workspace.lang.triggerCompletion(ed.file)
@@ -195,7 +196,7 @@ Rectangle {
                         color: bulbMouse.containsMouse ? Theme.surfaceHigh : Theme.panel
                         SvgIcon { anchors.centerIn: parent; width: 14; height: 14; path: Icons.bulb; color: Theme.yellow }
                         MouseArea { id: bulbMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { code.forceActiveFocus(); Workspace.lang.requestFixes(ed.file) } }
-                        Tip { text: "Quick fix (Ctrl+.)"; shown: bulbMouse.containsMouse }
+                        Tip { text: "Quick fix" + (KeyMap.hints["quick-fix"] || ""); shown: bulbMouse.containsMouse }
                     }
                     HoverCard {
                         id: hoverCard
@@ -274,13 +275,13 @@ Rectangle {
             columnSpacing: 18
             rowSpacing: 8
             Repeater {
-                model: [["Go to file", "Ctrl+P"], ["Command palette", "Ctrl+Shift+P"], ["New file", "Ctrl+N"],
-                        ["Open folder", "Ctrl+O"], ["Split editor", "Ctrl+\\"], ["Toggle sidebar", "Ctrl+B"]]
+                model: [["Go to file", "go-to-file"], ["Command palette", "command-palette"], ["New file", "file.new-file"],
+                        ["Open folder", "file.open-folder"], ["Split editor", "view.split-editor-right"], ["Toggle sidebar", "view.toggle-sidebar"]]
                 delegate: Row {
                     required property var modelData
                     spacing: 10
                     Text { width: 130; text: modelData[0]; color: Theme.muted; font.family: Theme.uiFont; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter }
-                    StatusChip { text: modelData[1]; textColor: Theme.fgDim }
+                    StatusChip { visible: text !== ""; text: (KeyMap.labels[modelData[1]] || "").split(" / ")[0]; textColor: Theme.fgDim }
                 }
             }
         }

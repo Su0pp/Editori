@@ -19,7 +19,7 @@ QString CompletionModel::lineText() const
     return m_file && m_start.line < m_file->doc()->lineCount() ? m_file->doc()->line(m_start.line) : QString();
 }
 
-void CompletionModel::show(OpenFile *file, const QJsonValue &result, TextPos at, TextPos cursor)
+void CompletionModel::show(OpenFile *file, const QJsonValue &result, TextPos at, TextPos cursor, const QVector<Item> &snippets)
 {
     m_file = file;
     m_at = at;
@@ -55,6 +55,7 @@ void CompletionModel::show(OpenFile *file, const QJsonValue &result, TextPos at,
         m_items << it;
     }
     if (!m_items.isEmpty() && m_items.first().hasEdit) start = m_items.first().edit.a.col;
+    m_items += snippets;
     m_start = {at.line, start};
     m_active = true;
     filter();
@@ -114,7 +115,7 @@ void CompletionModel::filter()
     });
     if (rows.size() > 300) rows.resize(300);
     // Nothing left to suggest once the only match is typed out.
-    if (rows.size() == 1 && m_items.at(rows.first().index).insert == q && m_items.at(rows.first().index).extra.isEmpty()) rows.clear();
+    if (rows.size() == 1 && m_items.at(rows.first().index).insert == q && m_items.at(rows.first().index).snippet.isEmpty() && m_items.at(rows.first().index).extra.isEmpty()) rows.clear();
     for (Row &r : rows) {
         const QString &l = m_items.at(r.index).label;
         const int at = l.indexOf(q, 0, Qt::CaseInsensitive);

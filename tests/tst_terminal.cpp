@@ -194,33 +194,39 @@ private slots:
         QVERIFY(!isRed(px(c2.left() + 1, c2.top() + 1)));
     }
     void shellKeysAreNotAppShortcuts() {
-        QQuickWindow w;
+        // Which keys the window takes in a terminal is decided in the list of commands: "all" and "always" ones do.
+        QFile f(QStringLiteral(MAIN_QML));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        static const QRegularExpression command("\\{ id: \"([^\"]+)\", title: \"[^\"]*\", keys: \\[([^\\]]*)\\], where: \"(\\w+)\"");
+        QSet<QString> ids;
+        QStringList taken;
+        for (auto it = command.globalMatch(QString::fromUtf8(f.readAll())); it.hasNext();) {
+            const auto m = it.next();
+            QVERIFY2(!ids.contains(m.captured(1)), qPrintable(m.captured(1)));
+            ids << m.captured(1);
+            if (m.captured(3) == "all" || m.captured(3) == "always" || m.captured(3) == "terminal")
+                for (const QString &k : m.captured(2).split(',', Qt::SkipEmptyParts)) taken << k.trimmed().remove('"');
+        }
+        QVERIFY(ids.size() > 80);
+        for (const char *k : {"Ctrl+P", "Ctrl+Shift+P", "Ctrl+`", "Ctrl+Shift+W", "Ctrl+Tab", "Ctrl+Shift+5"}) QVERIFY2(taken.contains(k), k);
+        for (const QString &k : taken) {
+            if (QStringList{"Ctrl+P", "Ctrl+B", "Ctrl+Q", "Ctrl+Tab", "Ctrl+PgDown", "Ctrl+PgUp"}.contains(k)) continue;
+            static const QRegularExpression shell("^((Shift\\+)?F([2-9]|1\\d)|(Ctrl|Alt)\\+[A-Z\\[\\]\\\\/]|[^+]+)$");
+            QVERIFY2(k == "F1" || !shell.match(k).hasMatch(), qPrintable(k));
+        }
+        // The rest goes to the shell; the desktop's keys don't.
+        TerminalView v;
         TerminalSession s;
-        TerminalView v(w.contentItem());
         v.setSessionObject(&s);
-        w.show();
-        v.forceActiveFocus();
-        QKeyEvent ctrlW(QEvent::ShortcutOverride, Qt::Key_W, Qt::ControlModifier, "\x17");
+        QKeyEvent ctrlW(QEvent::KeyPress, Qt::Key_W, Qt::ControlModifier, "\x17");
         QCoreApplication::sendEvent(&v, &ctrlW);
-        QVERIFY(ctrlW.isAccepted());              // the terminal keeps Ctrl+W
-        QKeyEvent ctrlP(QEvent::ShortcutOverride, Qt::Key_P, Qt::ControlModifier, "\x10");
-        ctrlP.setAccepted(false);
-        QCoreApplication::sendEvent(&v, &ctrlP);
-        QVERIFY(!ctrlP.isAccepted());             // Ctrl+P still opens Go to File
-        for (auto k : {Qt::Key_Underscore, Qt::Key_AsciiCircum, Qt::Key_At}) {
-            QKeyEvent ev(QEvent::ShortcutOverride, k, Qt::ControlModifier | Qt::ShiftModifier, QString());
-            ev.setAccepted(false);
-            QCoreApplication::sendEvent(&v, &ev);
-            QVERIFY(ev.isAccepted());             // Ctrl+_ / Ctrl+^ / Ctrl+@ belong to the shell
-        }
-        for (auto k : {Qt::Key_Equal, Qt::Key_Minus, Qt::Key_0}) {
-            QKeyEvent ev(QEvent::ShortcutOverride, k, Qt::ControlModifier, QString());
-            ev.setAccepted(false);
-            QCoreApplication::sendEvent(&v, &ev);
-            QVERIFY(ev.isAccepted());             // zoom is handled by the terminal itself
-        }
-        const qreal size = v.fontSize();
-        QTest::keyClick(&w, Qt::Key_Equal, Qt::ControlModifier);
+        QVERIFY(ctrlW.isAccepted());
+        QKeyEvent super(QEvent::KeyPress, Qt::Key_W, Qt::MetaModifier, "w");
+        QCoreApplication::sendEvent(&v, &super);
+        QVERIFY(!super.isAccepted());
+        const qreal size = v.fontSize();   // zoom is the terminal's own
+        QKeyEvent zoom(QEvent::KeyPress, Qt::Key_Equal, Qt::ControlModifier, QString());
+        QCoreApplication::sendEvent(&v, &zoom);
         QVERIFY(v.fontSize() > size);
     }
 };

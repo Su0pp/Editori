@@ -15,6 +15,7 @@ class TerminalSession : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString title READ title NOTIFY titleChanged)
     Q_PROPERTY(bool running READ isRunning NOTIFY runningChanged)
+    Q_PROPERTY(bool taskOver READ taskOver NOTIFY runningChanged)   // a task that has ended
     Q_PROPERTY(int exitCode READ exitCode NOTIFY runningChanged)
     Q_PROPERTY(int rows READ rows NOTIFY sizeChanged)
     Q_PROPERTY(int cols READ cols NOTIFY sizeChanged)
@@ -42,6 +43,7 @@ public:
     void restartTask();
     void stopTask();
     bool isTask() const { return m_isTask; }
+    bool taskOver() const { return m_isTask && !m_running; }
     // "" for a shell; "running", "ok", "failed" or "stopped" for a task.
     QString taskState() const;
     // Where the terminal is now: the foreground program's folder first.
