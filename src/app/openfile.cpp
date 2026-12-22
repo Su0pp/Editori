@@ -3,6 +3,7 @@
 #include "highlighter.h"
 #include "gitgutter.h"
 #include "diffinfo.h"
+#include "conflicts.h"
 #include "diagnostics.h"
 #include "indent.h"
 #include <QDir>
@@ -16,7 +17,7 @@ static constexpr qint64 kMaxFileSize = 64 * 1024 * 1024;
 
 OpenFile::OpenFile(QObject *parent)
     : QObject(parent), m_doc(new Document(this)), m_hl(new Highlighter(m_doc, this)), m_gutter(new GitGutter(this)),
-      m_diagnostics(new Diagnostics(this))
+      m_diagnostics(new Diagnostics(this)), m_conflicts(new Conflicts(m_doc, this))
 {
     m_diagnostics->setDocument(m_doc);
     m_gutter->setDocumentObject(m_doc);
@@ -49,6 +50,25 @@ void OpenFile::makeDiff(const QString &sourcePath, bool staged)
     m_hl->setDefinitionForFile(sourcePath);
     m_doc->setReadOnly(true);
     emit identityChanged();
+}
+
+void OpenFile::makeCommitDiff(const QString &sourcePath, const QString &commit, const QString &oldSpec, const QString &newSpec)
+{
+    m_oldSpec = oldSpec;
+    m_newSpec = newSpec;
+    makeDiff(sourcePath, false);
+    m_untitledName = QFileInfo(sourcePath).fileName() + QStringLiteral(" (") + commit + QLatin1Char(')');
+    emit identityChanged();
+}
+
+QObject *OpenFile::conflictsObject() const { return m_conflicts; }
+
+QByteArray OpenFile::fileBytes() const
+{
+    if (!m_doc->isModified() && !m_lastSaved.isEmpty()) return m_lastSaved;   // mixed line endings and all
+    QByteArray data = m_doc->text().toUtf8();
+    if (m_bom) data.prepend("\xEF\xBB\xBF");
+    return data;
 }
 
 void OpenFile::setDiff(const InlineDiff &diff)
@@ -174,6 +194,7 @@ bool OpenFile::load(const QString &path, QString *error)
     m_lastSaved = data;
     m_hl->setDefinitionForFile(path);
     m_doc->setText(text);
+    m_conflicts->refresh();
     watch();
     emit identityChanged();
     emit modifiedChanged();
@@ -184,8 +205,7 @@ bool OpenFile::save(QString *error)
 {
     if (m_isImage) return true;
     if (m_path.isEmpty()) { *error = tr("This file has no name yet."); return false; }
-    QByteArray data = m_doc->text().toUtf8();
-    if (m_bom) data.prepend("\xEF\xBB\xBF");
+    const QByteArray data = fileBytes();
     QDir().mkpath(QFileInfo(m_path).path());   // its folder may have been deleted meanwhile
     QSaveFile f(m_path);
     if (!f.open(QIODevice::WriteOnly) || f.write(data) != data.size() || !f.commit()) {

@@ -17,6 +17,7 @@ public:
     void setDocumentObject(QObject *o);
     // hasBase = false: untracked file or no repository, so no markers.
     void setBase(const QString &text, bool hasBase);
+    const QStringList &base() const { return m_base; }   // split at every line break
     bool hasBase() const { return m_hasBase; }
     const QVector<int> &marks() const { return m_marks; }
     int markAt(int line) const { return m_marks.value(line, 0); }

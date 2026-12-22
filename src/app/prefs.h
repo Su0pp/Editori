@@ -11,6 +11,7 @@ class Prefs : public QObject {
     Q_PROPERTY(double fontSize READ fontSize WRITE setFontSize NOTIFY fontSizeChanged)
     Q_PROPERTY(double lineSpacing READ lineSpacing WRITE setLineSpacing NOTIFY lineSpacingChanged)
     Q_PROPERTY(bool minimap READ minimap WRITE setMinimap NOTIFY minimapChanged)
+    Q_PROPERTY(bool blame READ blame WRITE setBlame NOTIFY blameChanged)
     Q_PROPERTY(double scrollSpeed READ scrollSpeed WRITE setScrollSpeed NOTIFY scrollSpeedChanged)
     Q_PROPERTY(QString indent READ indent WRITE setIndent NOTIFY indentChanged)
     Q_PROPERTY(bool autoClose READ autoClose WRITE setAutoClose NOTIFY autoCloseChanged)
@@ -34,6 +35,8 @@ public:
     void setLineSpacing(double v);
     bool minimap() const { return m_minimap; }
     void setMinimap(bool v);
+    bool blame() const { return m_blame; }
+    void setBlame(bool v);
     double scrollSpeed() const { return m_scrollSpeed; }
     void setScrollSpeed(double v);
     QString indent() const { return m_indent; }
@@ -57,6 +60,7 @@ signals:
     void fontSizeChanged();
     void lineSpacingChanged();
     void minimapChanged();
+    void blameChanged();
     void scrollSpeedChanged();
     void indentChanged();
     void autoCloseChanged();
@@ -72,6 +76,7 @@ private:
     double m_fontSize = 11.0;
     double m_lineSpacing = 1.45;
     bool m_minimap = true;
+    bool m_blame = true;
     double m_scrollSpeed = 1.0;
     QString m_indent = QStringLiteral("auto");
     bool m_autoClose = true;

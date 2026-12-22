@@ -168,6 +168,13 @@ Item {
                     ValueSlider { from: 1.1; to: 2; stepSize: 0.05; value: Prefs.lineSpacing; valueText: value.toFixed(2); onMoved: (v) => Prefs.lineSpacing = v }
                 }
                 Setting {
+                    icon: Icons.git
+                    title: "Who changed this line"
+                    subtitle: "Author, date and commit after the line you're on"
+                    onClicked: Prefs.blame = !Prefs.blame
+                    ToggleSwitch { checked: Prefs.blame; onToggled: Prefs.blame = !Prefs.blame }
+                }
+                Setting {
                     icon: Icons.arrowDown
                     title: "Scroll speed"
                     subtitle: "In the editor and the terminal"

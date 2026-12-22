@@ -46,7 +46,7 @@ RowLayout {
         text: "✕ " + root.lang.errorCount + "   ⚠ " + root.lang.warningCount
         textColor: root.lang.errorCount > 0 ? Theme.red : Theme.yellow
         tooltip: root.lang.errorCount + (root.lang.errorCount === 1 ? " error, " : " errors, ")
-                 + root.lang.warningCount + (root.lang.warningCount === 1 ? " warning" : " warnings") + "\nShow problems (Ctrl+Shift+M)"
+                 + root.lang.warningCount + (root.lang.warningCount === 1 ? " warning" : " warnings") + "\nShow or hide the problems (Ctrl+Shift+M)"
         onClicked: root.problemsRequested()
     }
     Item { Layout.fillWidth: true }

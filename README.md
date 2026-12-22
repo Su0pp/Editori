@@ -76,6 +76,15 @@ Built in C++ and Qt Quick.
   and commit with Ctrl+Enter.
 - Click a change to open a read-only diff with removed and added lines, old and new line numbers, and unchanged runs
   folded away.
+- Stage, unstage or discard one change or just the selected lines, from buttons in the diff or by clicking a change
+  marker in the gutter.
+- Several repositories in one folder: those in subfolders are found too, each with its own branch, changes and commit
+  message. The view follows the file you're looking at.
+- History of the repository or of one file (across renames), and what each commit changed.
+- Who last changed the current line, when and in which commit, shown at the end of the line. It can be turned off.
+- Merge conflicts coloured in the editor with buttons to keep either side or both. Merges and rebases can be finished or
+  stopped from the Source Control view.
+- Amend or undo the last commit, stash changes and bring them back, fetch, and merge branches.
 - Status colours and letters in the file tree, and the branch with ahead/behind counts in the status bar.
 - Switch or create branches from the branch picker, and pull or push with one click. Editori uses your installed
   `git`, so your config, hooks and credential helpers apply.
@@ -108,7 +117,7 @@ Built in C++ and Qt Quick.
 | Qt | 6.5+ | Core, Gui, Quick, Quick Controls 2, Svg, D-Bus |
 | KSyntaxHighlighting (KF6) | 6.0+ | syntax highlighting |
 | libvterm | 0.3+ | terminal emulation for the integrated terminal |
-| Git | 2.11+ | optional: source control, gutter markers, `.gitignore`-aware Go to File |
+| Git | 2.25+ | optional: source control, gutter markers, `.gitignore`-aware Go to File |
 | Qt Image Formats, KImageFormats | any | optional: WebP, AVIF and more in picture tabs |
 | xdg-desktop-portal | any | optional: your desktop's own [file picker](#file-picker) |
 
@@ -288,6 +297,8 @@ Copy or cut with nothing selected takes the whole line, and pasting it inserts a
 | Show source control | Ctrl+Shift+G |
 | Commit | Ctrl+Enter in the message box |
 | Switch or create a branch | click the branch in the status bar |
+| Stage or discard one change | click its marker in the gutter, or use the buttons in the diff |
+| History, stash, amend, merge | Source Control view, or type "Git" in the command palette |
 
 ### Terminal
 
@@ -315,8 +326,9 @@ matcher, find/replace, project search, the terminal and file I/O. `tests/manual/
 ### Project layout
 
 ```
-src/core/   text buffer, document (cursors, editing, undo), highlighter, colour scheme, find/replace
-src/app/    workspace, open files, editor groups, file tree, file index, fuzzy matcher, project search, git,
+src/core/   text buffer, document (cursors, editing, undo), highlighter, colour scheme, find/replace, conflict markers
+src/app/    workspace, open files, editor groups, file tree, file index, fuzzy matcher, project search, git
+            (status, staging parts of files, history, blame, several repositories),
             language service and quick fixes, problems list, system file picker
 src/lsp/    language server process, protocol parsing, table of known servers
 src/term/   pty process, libvterm terminal session, terminal tabs

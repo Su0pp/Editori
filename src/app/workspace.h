@@ -12,6 +12,9 @@ class OpenFile;
 class ProjectSearch;
 class TerminalList;
 class GitRepo;
+class GitRepos;
+class GitBlame;
+class GitLog;
 class LanguageService;
 class Prefs;
 class ColorScheme;
@@ -26,7 +29,10 @@ class Workspace : public QObject {
     Q_PROPERTY(QObject *fileIndex READ fileIndex CONSTANT)
     Q_PROPERTY(QObject *projectSearch READ projectSearch CONSTANT)
     Q_PROPERTY(QObject *terminals READ terminals CONSTANT)
-    Q_PROPERTY(QObject *git READ git CONSTANT)
+    Q_PROPERTY(QObject *git READ git NOTIFY gitChanged)     // the selected repository
+    Q_PROPERTY(QObject *repos READ repos CONSTANT)
+    Q_PROPERTY(QObject *blame READ blame CONSTANT)
+    Q_PROPERTY(QObject *gitLog READ gitLog CONSTANT)
     Q_PROPERTY(QObject *picker READ picker CONSTANT)
     Q_PROPERTY(QObject *lang READ lang CONSTANT)
     Q_PROPERTY(QVariantList groups READ groupsVariant NOTIFY groupsChanged)
@@ -49,6 +55,9 @@ public:
     QObject *projectSearch() const;
     QObject *terminals() const;
     QObject *git() const;
+    QObject *repos() const;
+    QObject *blame() const;
+    QObject *gitLog() const;
     QObject *lang() const;
     QObject *picker() const;
     Prefs *prefs() const { return m_prefs; }
@@ -74,6 +83,17 @@ public:
     Q_INVOKABLE void newFile();
     // Opens (or refreshes) a read-only inline diff of a file: working tree vs index, or index vs HEAD.
     Q_INVOKABLE bool openDiff(const QString &path, bool staged);
+    // What one file changed in a commit. `rel` and `orig` are its names then, in that repository.
+    Q_INVOKABLE bool openCommitDiff(QObject *repo, const QString &oid, const QString &rel, const QString &orig);
+    // Part of a change, as it is shown right now: rows [from, to] of a diff tab, or lines of an open file.
+    // `whole` takes every change those lines touch completely. Invalid (with a notice) if there's nothing to take.
+    Q_INVOKABLE QVariant pickPart(QObject *file, int from, int to, bool whole);
+    // action: "stage", "unstage" or "discard". Refused if the file is no longer what it was when picked.
+    Q_INVOKABLE void changePart(const QString &action, const QVariant &part);
+    // Takes one side of a conflicted file, dropping unsaved edits in its tab.
+    Q_INVOKABLE void takeSide(QObject *repo, const QString &rel, bool ours);
+    // Stages a file whose conflicts are settled (saving it first). False if it still holds conflict markers.
+    Q_INVOKABLE bool markResolved(const QString &path, bool anyway);
     Q_INVOKABLE bool tabNeedsPrompt(int group, int index) const;
     Q_INVOKABLE void closeTab(int group, int index);
     Q_INVOKABLE void pinTab(int group, int index);
@@ -125,6 +145,7 @@ signals:
     void groupsChanged();
     void activeChanged();
     void noticeChanged();
+    void gitChanged();
     void sessionRestored();
 
 private:
@@ -157,7 +178,9 @@ private:
     FileIndex *m_index;
     ProjectSearch *m_search;
     TerminalList *m_terminals;
-    GitRepo *m_git;
+    GitRepos *m_repos;
+    GitBlame *m_blame;
+    GitLog *m_gitLog;
     LanguageService *m_lang;
     QVector<EditorGroup *> m_groups;
     GroupListModel *m_groupModel;

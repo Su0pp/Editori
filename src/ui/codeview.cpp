@@ -1,5 +1,6 @@
 #include "codeview.h"
 #include "highlighter.h"
+#include "conflicts.h"
 #include "textsearch.h"
 #include "gitgutter.h"
 #include "linediff.h"
@@ -225,6 +226,36 @@ void CodeView::setDiagnostics(QObject *o)
     if (auto *d = qobject_cast<Diagnostics *>(o)) connect(d, &Diagnostics::changed, this, [this] { update(); });
     emit diagnosticsChanged();
     update();
+}
+
+QObject *CodeView::conflicts() const { return m_conflicts; }
+
+void CodeView::setConflicts(QObject *o)
+{
+    auto *c = qobject_cast<Conflicts *>(o);
+    if (c == m_conflicts) return;
+    if (m_conflicts) disconnect(m_conflicts, nullptr, this, nullptr);
+    m_conflicts = c;
+    if (c) connect(c, &Conflicts::changed, this, [this] { update(); });
+    emit conflictsChanged();
+    update();
+}
+
+QVariantMap CodeView::selectedLines() const
+{
+    if (!m_doc) return {{QStringLiteral("any"), false}};
+    const Cursor &c = viewPrimary();
+    int to = c.end().line;
+    if (c.hasSelection() && c.end().col == 0 && to > c.start().line) --to;   // ends just before that line
+    return {{QStringLiteral("from"), c.start().line}, {QStringLiteral("to"), to}, {QStringLiteral("any"), c.hasSelection()}};
+}
+
+void CodeView::setHoveredLine(int line) { if (line != m_hoveredLine) { m_hoveredLine = line; emit hoveredLineChanged(); } }
+
+bool CodeView::onChangeBar(QPointF pt, int line) const
+{
+    auto *g = qobject_cast<GitGutter *>(m_gutter.data());
+    return g && !m_diff && g->markAt(line) && pt.x() >= m_gutterWidth - m_charWidth * 1.6 && pt.x() < m_gutterWidth - 1;
 }
 
 QVariantList CodeView::problemsAt(int line, int col) const
@@ -496,6 +527,16 @@ void CodeView::paint(QPainter *p)
                 const QColor bar = k == DiffLineKind::Added ? TokyoTheme::ui(TokyoTheme::Green) : TokyoTheme::ui(TokyoTheme::Red);
                 p->fillRect(QRectF(0, y, 3, m_lineHeight), bar);
             }
+        }
+    }
+
+    if (m_conflicts && m_conflicts->count() > 0) {
+        for (int line = first; line <= last; ++line) {
+            const Conflicts::Part part = m_conflicts->partAt(line);
+            if (part == Conflicts::None) continue;
+            const QColor c = part == Conflicts::Ours ? tinted(TokyoTheme::Green, 34) : part == Conflicts::Theirs ? tinted(TokyoTheme::Blue, 40)
+                           : part == Conflicts::Base ? tinted(TokyoTheme::Muted, 26) : tinted(TokyoTheme::SurfaceHigh, 200);
+            p->fillRect(QRectF(0, line * m_lineHeight - m_contentY, width(), m_lineHeight), c);
         }
     }
 
@@ -1046,6 +1087,12 @@ void CodeView::mousePressEvent(QMouseEvent *e)
 
     const TextPos p = posAt(pt);
     endHover();
+    if (e->button() == Qt::LeftButton && !e->modifiers() && onChangeBar(pt, p.line)) {
+        m_clickCount = 0;
+        emit changeBarClicked(p.line, pt.x(), pt.y());
+        e->accept();
+        return;
+    }
     if ((e->modifiers() & Qt::ControlModifier) && !(e->modifiers() & (Qt::AltModifier | Qt::ShiftModifier)) && pt.x() >= textLeft()) {
         m_doc->setCursor(p);
         setLink({}, 0);
@@ -1123,6 +1170,8 @@ void CodeView::hoverMoveEvent(QHoverEvent *e)
     const QPointF pt = e->position();
     if (pt == m_hoverPt) return;
     m_hoverPt = pt;
+    const int under = m_doc && pt.y() + m_contentY < m_doc->lineCount() * m_lineHeight ? posAt(pt).line : -1;
+    setHoveredLine(under);
     if (!m_hoverRect.isNull() && !m_hoverRect.contains(pt)) endHover();
     if (m_hoverRect.isNull()) m_hoverTimer.start();
     if ((e->modifiers() & Qt::ControlModifier) && m_doc && m_diags && !m_diff && pt.x() >= textLeft()) {
@@ -1136,12 +1185,14 @@ void CodeView::hoverMoveEvent(QHoverEvent *e)
         }
     }
     setLink({}, 0);
+    setCursor(under >= 0 && onChangeBar(pt, under) ? Qt::PointingHandCursor : Qt::IBeamCursor);
 }
 
 void CodeView::hoverLeaveEvent(QHoverEvent *e)
 {
     QQuickPaintedItem::hoverLeaveEvent(e);
     m_hoverPt = QPointF(-1, -1);
+    setHoveredLine(-1);
     endHover();
     setLink({}, 0);
 }

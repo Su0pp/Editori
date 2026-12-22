@@ -12,6 +12,7 @@ Prefs::Prefs(QObject *parent) : QObject(parent)
     setFontSize(load("fontSize", m_fontSize).toDouble());
     setLineSpacing(load("lineSpacing", m_lineSpacing).toDouble());
     setMinimap(load("minimap", m_minimap).toBool());
+    setBlame(load("blame", m_blame).toBool());
     setScrollSpeed(load("scrollSpeed", m_scrollSpeed).toDouble());
     setIndent(load("indent", m_indent).toString());
     setAutoClose(load("autoClose", m_autoClose).toBool());
@@ -37,6 +38,7 @@ void Prefs::reset()
     setFontSize(11.0);
     setLineSpacing(1.45);
     setMinimap(true);
+    setBlame(true);
     setScrollSpeed(1.0);
     setIndent(QStringLiteral("auto"));
     setAutoClose(true);
@@ -81,6 +83,14 @@ void Prefs::setLineSpacing(double v)
     m_lineSpacing = next;
     store("lineSpacing", next);
     emit lineSpacingChanged();
+}
+
+void Prefs::setBlame(bool v)
+{
+    if (v == m_blame) return;
+    m_blame = v;
+    store("blame", v);
+    emit blameChanged();
 }
 
 void Prefs::setMinimap(bool v)

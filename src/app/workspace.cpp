@@ -7,6 +7,12 @@
 #include "projectsearch.h"
 #include "terminallist.h"
 #include "gitrepo.h"
+#include "gitrepos.h"
+#include "gitblame.h"
+#include "gitlog.h"
+#include "textsearch.h"
+#include "gitparts.h"
+#include "conflicts.h"
 #include "prefs.h"
 #include "filepicker.h"
 #include "colorscheme.h"
@@ -32,10 +38,13 @@
 #include <QFileInfo>
 #include <QSettings>
 #include <QUrl>
+#include <memory>
+#include <filesystem>
 
 Workspace::Workspace(QObject *parent)
     : QObject(parent), m_picker(new FilePicker(this)), m_prefs(new Prefs(this)), m_colors(new ColorScheme(this)), m_tree(new FileTreeModel(this)), m_index(new FileIndex(this)),
-      m_search(new ProjectSearch(this)), m_terminals(new TerminalList(this)), m_git(new GitRepo(this)),
+      m_search(new ProjectSearch(this)), m_terminals(new TerminalList(this)), m_repos(new GitRepos(this)),
+      m_blame(new GitBlame(this)), m_gitLog(new GitLog(this)),
       m_lang(new LanguageService([this] { return m_files; }, this)),
       m_groupModel(new GroupListModel(&m_groups, this))
 {
@@ -60,22 +69,44 @@ Workspace::Workspace(QObject *parent)
     connect(m_tree, &FileTreeModel::rootPathChanged, this, [this] {
         m_index->setRoot(rootPath());
         m_search->setRoot(rootPath());
-        m_git->setRoot(rootPath());
+        m_repos->setRoot(rootPath());
         m_lang->setRoot(rootPath());
     });
-    // Index or HEAD moved (stage, commit, checkout...): re-read every gutter base and diff.
-    connect(m_git, &GitRepo::indexChanged, this, [this] {
+    // Index or HEAD moved (stage, commit, checkout...): re-read every gutter base and diff of that repository.
+    connect(m_repos, &GitRepos::indexChanged, this, [this](GitRepo *repo) {
         for (OpenFile *f : m_files) {
+            GitRepo *of = m_repos->repoFor(f->isDiff() ? f->diffSource() : f->path());
+            if (of && of != repo) continue;
             if (f->isDiff()) refreshDiff(f);
             else updateGutter(f);
         }
+        m_blame->reload();
     });
     // Any other refresh can only change the working tree side of unstaged diffs.
-    connect(m_git, &GitRepo::statusChanged, this, [this] {
+    connect(m_repos, &GitRepos::statusChanged, this, [this] {
         m_lang->checkFiles();   // a commit, checkout or pull may have come from a terminal
         for (OpenFile *f : m_files)
-            if (f->isDiff() && !f->diffStaged()) refreshDiff(f);
+            if (f->diffKind() == QLatin1String("working")) refreshDiff(f);
     });
+    connect(m_repos, &GitRepos::currentChanged, this, [this] { m_gitLog->setRepo(m_repos->current()); emit gitChanged(); });
+    connect(m_repos, &GitRepos::listChanged, this, [this] {
+        for (OpenFile *f : m_files) if (!f->isDiff()) updateGutter(f);   // may belong to another one now
+        OpenFile *f = currentFile();
+        m_blame->setFile(f, f ? m_repos->repoFor(f->path()) : nullptr);
+    });
+    m_gitLog->setRepo(m_repos->current());
+    // The git view follows the file being looked at.
+    connect(this, &Workspace::activeChanged, this, [this, last = QString()]() mutable {
+        OpenFile *f = currentFile();
+        const QString path = !f ? QString() : f->isDiff() ? f->diffSource() : f->path();
+        GitRepo *repo = path.isEmpty() ? nullptr : m_repos->repoFor(path);
+        m_blame->setFile(f, repo);
+        if (path == last) return;
+        last = path;
+        if (repo) m_repos->select(repo);
+    });
+    m_blame->setEnabled(m_prefs->blame());
+    connect(m_prefs, &Prefs::blameChanged, this, [this] { m_blame->setEnabled(m_prefs->blame()); });
     createGroup(0);
 }
 
@@ -94,19 +125,23 @@ QObject *Workspace::fileIndex() const { return m_index; }
 QObject *Workspace::groupsModel() const { return m_groupModel; }
 QObject *Workspace::projectSearch() const { return m_search; }
 QObject *Workspace::terminals() const { return m_terminals; }
-QObject *Workspace::git() const { return m_git; }
+QObject *Workspace::git() const { return m_repos->current(); }
+QObject *Workspace::repos() const { return m_repos; }
+QObject *Workspace::blame() const { return m_blame; }
+QObject *Workspace::gitLog() const { return m_gitLog; }
 QObject *Workspace::lang() const { return m_lang; }
 QObject *Workspace::picker() const { return m_picker; }
 
 void Workspace::updateGutter(OpenFile *f)
 {
-    const QString rel = f->isUntitled() || f->isImage() ? QString() : m_git->relativePath(f->path());
-    if (rel.isEmpty() || !m_git->isRepo() || m_git->fileStatus(rel) == QLatin1String("U")) {
+    GitRepo *repo = f->isUntitled() || f->isImage() || QFileInfo(f->path()).isSymLink() ? nullptr : m_repos->repoFor(f->path());
+    const QString rel = repo ? repo->relativePath(f->path()) : QString();
+    if (!repo || repo->fileStatus(rel) == QLatin1String("U")) {
         f->gutter()->setBase(QString(), false);
         return;
     }
     QPointer<OpenFile> guard(f);
-    m_git->readBlob(QStringLiteral(":") + rel, [guard](bool ok, const QByteArray &data) {
+    repo->readBlob(QStringLiteral(":0:") + rel, [guard](bool ok, const QByteArray &data) {
         if (guard) guard->gutter()->setBase(ok ? QString::fromUtf8(data) : QString(), ok);
     });
 }
@@ -114,14 +149,18 @@ void Workspace::updateGutter(OpenFile *f)
 bool Workspace::openDiff(const QString &pathOrUrl, bool staged)
 {
     const QString path = toLocalPath(pathOrUrl);
-    if (!m_git->isRepo() || m_git->relativePath(path).isEmpty()) return false;
+    if (!m_repos->repoFor(path)) return false;
+    if (QFileInfo(path).isDir()) {   // a submodule: the change is which commit it's at
+        setNotice(tr("%1 is a repository of its own, now at another commit.").arg(QFileInfo(path).fileName()));
+        return true;
+    }
     if (OpenFile::isImagePath(path)) {   // no line diff for pictures: just show it
         if (QFileInfo::exists(path)) openFile(path, true);
         else setNotice(tr("%1 was deleted.").arg(QFileInfo(path).fileName()));
         return true;
     }
     OpenFile *f = nullptr;
-    for (OpenFile *o : m_files) if (o->isDiff() && o->diffSource() == path && o->diffStaged() == staged) f = o;
+    for (OpenFile *o : m_files) if (o->isDiff() && o->diffSource() == path && o->diffKind() == QLatin1String(staged ? "staged" : "working")) f = o;
     EditorGroup *g = activeGroup();
     if (!f) {
         f = new OpenFile(this);
@@ -136,37 +175,233 @@ bool Workspace::openDiff(const QString &pathOrUrl, bool staged)
     return true;
 }
 
+bool Workspace::openCommitDiff(QObject *repoObject, const QString &oid, const QString &rel, const QString &orig)
+{
+    auto *repo = qobject_cast<GitRepo *>(repoObject);
+    if (!repo || !repo->isRepo()) return false;
+    const QString path = repo->shownRoot() + QLatin1Char('/') + rel;
+    const QString newSpec = oid + QLatin1Char(':') + rel;
+    EditorGroup *g = activeGroup();
+    OpenFile *f = nullptr;
+    for (OpenFile *o : m_files) if (o->isDiff() && o->newSpec() == newSpec && o->diffSource() == path) f = o;
+    const bool fresh = !f;
+    if (fresh) {
+        f = new OpenFile(this);
+        f->makeCommitDiff(path, oid.left(7), oid + QStringLiteral("^:") + (orig.isEmpty() ? rel : orig), newSpec);
+        m_files.append(f);
+    }
+    const int existing = g->indexOf(f);
+    if (existing >= 0) g->setCurrentIndex(existing);
+    else {
+        // Looking through commits reuses one tab, like clicking through files does.
+        const int old = g->previewIndex();
+        OpenFile *was = old >= 0 && g->fileAt(old)->isDiff() ? g->fileAt(old) : nullptr;
+        g->insertTab(was ? old + 1 : g->currentIndex() + 1, f, true);
+        if (was) {
+            g->removeTab(old);
+            g->setCurrentIndex(old);
+            release(was);
+        }
+    }
+    if (fresh) refreshDiff(f);
+    emit activeChanged();
+    return true;
+}
+
 void Workspace::refreshDiff(OpenFile *f)
 {
-    const QString rel = m_git->relativePath(f->diffSource());
-    if (rel.isEmpty()) return;
+    GitRepo *repo = m_repos->repoFor(f->diffSource());
+    if (!repo) return;
+    const QString rel = repo->relativePath(f->diffSource());
+    const QString kind = f->diffKind();
     QPointer<OpenFile> guard(f);
-    const QString baseSpec = (f->diffStaged() ? QStringLiteral("HEAD:") : QStringLiteral(":")) + rel;
-    auto split = [](QString t) {
-        t.replace(QLatin1String("\r\n"), QLatin1String("\n"));
-        if (t.endsWith(QLatin1Char('\n'))) t.chop(1);
-        return t.isEmpty() ? QStringList() : t.split(QLatin1Char('\n'));
-    };
-    m_git->readBlob(baseSpec, [this, guard, rel, split](bool, const QByteArray &base) {
-        if (!guard) return;
-        const QStringList a = split(QString::fromUtf8(base));
-        auto finish = [guard, a, split](const QString &text) {
-            if (guard) guard->setDiff(buildInlineDiff(a, split(text)));
+    const QString baseSpec = kind == QLatin1String("commit") ? f->oldSpec() : (kind == QLatin1String("staged") ? QStringLiteral("HEAD:") : QStringLiteral(":0:")) + rel;
+    repo->readBlob(baseSpec, [this, guard, rel, kind, repo = QPointer<GitRepo>(repo)](bool, const QByteArray &base) {
+        if (!guard || !repo) return;
+        auto finish = [guard, base](const QByteArray &now) {
+            if (!guard) return;
+            if (base.left(8192).contains('\0') || now.left(8192).contains('\0')) {
+                guard->setDiffSides({}, {});
+                guard->setDiff(InlineDiff{{tr("Binary file")}, {DiffLineKind::Separator}, {0}, {0}});
+                return;
+            }
+            const QStringList a = GitParts::textLines(QString::fromUtf8(base)), b = GitParts::textLines(QString::fromUtf8(now));
+            guard->setDiffSides(a, b);
+            guard->setDiff(buildInlineDiff(a, b));
         };
-        if (guard->diffStaged()) {
-            m_git->readBlob(QStringLiteral(":") + rel, [finish](bool, const QByteArray &idx) { finish(QString::fromUtf8(idx)); });
+        if (kind != QLatin1String("working")) {
+            repo->readBlob(kind == QLatin1String("commit") ? guard->newSpec() : QStringLiteral(":0:") + rel, [finish](bool, const QByteArray &now) { finish(now); });
             return;
         }
         for (OpenFile *o : m_files)  // working tree: use the editor buffer when the file is open
-            if (!o->isDiff() && o->path() == guard->diffSource()) { finish(o->doc()->text()); return; }
+            if (!o->isDiff() && !QFileInfo(o->path()).isSymLink() && o->path() == guard->diffSource()) { finish(o->fileBytes()); return; }
+        if (QFileInfo(guard->diffSource()).isSymLink()) {   // git keeps where it points, not what's there
+            std::error_code ec;
+            finish(QByteArray::fromStdString(std::filesystem::read_symlink(guard->diffSource().toStdString(), ec).string()));
+            return;
+        }
         QFile file(guard->diffSource());
-        finish(file.open(QIODevice::ReadOnly) && file.size() < 5 * 1024 * 1024 ? QString::fromUtf8(file.readAll()) : QString());
+        finish(file.open(QIODevice::ReadOnly) && file.size() < 5 * 1024 * 1024 ? file.readAll() : QByteArray());
+    });
+}
+
+bool Workspace::markResolved(const QString &path, bool anyway)
+{
+    GitRepo *repo = m_repos->repoFor(path);
+    if (!repo) return true;
+    OpenFile *open = nullptr;
+    for (OpenFile *o : std::as_const(m_files)) if (!o->isDiff() && o->path() == path) open = o;
+    if (!anyway) {
+        QStringList lines;
+        if (open) lines = open->doc()->buffer().lines();
+        else if (QFile f(path); f.open(QIODevice::ReadOnly)) lines = QString::fromUtf8(f.readAll()).split(QLatin1Char('\n'));
+        if (Conflicts::hasLeftovers(lines)) return false;
+    }
+    if (open && open->isModified() && !saveFile(open)) return true;   // says why itself
+    repo->stage({repo->relativePath(path)});
+    return true;
+}
+
+void Workspace::takeSide(QObject *repoObject, const QString &rel, bool ours)
+{
+    auto *repo = qobject_cast<GitRepo *>(repoObject);
+    if (!repo) return;
+    const QString path = repo->shownRoot() + QLatin1Char('/') + rel;
+    // Counted as saved, its tab picks up the chosen version from disk like any outside change.
+    for (OpenFile *o : std::as_const(m_files)) if (!o->isDiff() && o->path() == path && o->isModified()) o->doc()->markSaved();
+    repo->takeSide(rel, ours);
+}
+
+QVariant Workspace::pickPart(QObject *obj, int from, int to, bool whole)
+{
+    auto *f = qobject_cast<OpenFile *>(obj);
+    if (!f || f->isImage() || f->diffKind() == QLatin1String("commit")) return {};
+    GitParts::Part part;
+    part.path = f->isDiff() ? f->diffSource() : f->path();
+    part.staged = f->diffKind() == QLatin1String("staged");
+    GitRepo *repo = part.path.isEmpty() ? nullptr : m_repos->repoFor(part.path);
+    if (!repo) { setNotice(tr("This file isn't inside a git repository.")); return {}; }
+    if (repo->fileStatus(repo->relativePath(part.path)) == QLatin1String("C")) { setNotice(tr("Resolve this file's conflicts first.")); return {}; }
+    if (!part.staged && QFileInfo(part.path).isSymLink()) { setNotice(tr("This is a link to another file. Stage or discard it as a whole.")); return {}; }
+    if (from > to) qSwap(from, to);
+    if (f->isDiff()) {
+        const auto *info = qobject_cast<DiffInfo *>(f->diffInfoObject());
+        part.oldLines = f->diffOld();
+        part.newLines = f->diffNew();
+        if (whole) {
+            while (info->isChange(from) && info->isChange(from - 1)) --from;
+            while (info->isChange(to) && info->isChange(to + 1)) ++to;
+        }
+        for (int row = from; row <= to; ++row) {
+            if (info->kindAt(row) == DiffLineKind::Added) part.sel.added.insert(info->newNumberAt(row) - 1);
+            else if (info->kindAt(row) == DiffLineKind::Removed) part.sel.removed.insert(info->oldNumberAt(row) - 1);
+        }
+    } else {
+        if (!f->gutter()->hasBase() && repo->fileStatus(repo->relativePath(part.path)) != QLatin1String("U")) {
+            setNotice(tr("Git is still reading this file. Try again in a moment."));
+            return {};
+        }
+        part.oldLines = GitParts::textLines(f->gutter()->base().join(QLatin1Char('\n')));
+        part.newLines = GitParts::textLines(f->doc()->text());
+        part.sel = GitParts::pickInNew(diffLines(part.oldLines, part.newLines), from, to, whole);
+    }
+    if (part.sel.isEmpty()) { setNotice(f->isDiff() ? tr("Select some changed lines first.") : tr("There's no unstaged change here.")); return {}; }
+    return QVariant::fromValue(part);
+}
+
+void Workspace::changePart(const QString &action, const QVariant &picked)
+{
+    if (!picked.canConvert<GitParts::Part>()) return;
+    const auto part = picked.value<GitParts::Part>();
+    const QString path = part.path;
+    GitRepo *repo = m_repos->repoFor(path);
+    if (!repo) return;
+    const QString rel = repo->relativePath(path);
+    // Line numbers only mean something in the very texts they were picked from.
+    const GitRepo::Pick pick = [part](const QStringList &a, const QStringList &b, GitParts::Selection *out) {
+        *out = part.sel;
+        return a == part.oldLines && b == part.newLines;
+    };
+    if (action == QLatin1String("unstage")) {
+        if (part.staged) repo->unstagePart(rel, pick);
+        return;
+    }
+    if (part.staged) return;
+    auto openTab = [this, path]() -> OpenFile * {
+        for (OpenFile *o : std::as_const(m_files)) if (!o->isDiff() && o->path() == path) return o;
+        return nullptr;
+    };
+    if (action == QLatin1String("stage")) {
+        OpenFile *open = openTab();
+        const QFileInfo fi(path);
+        if (!fi.exists() && !open && part.all()) { repo->stage({rel}); return; }   // stages that it's gone, not an empty file
+        QByteArray text;
+        if (open) text = open->fileBytes();   // what the diff shows, saved or not
+        else if (QFile file(path); file.open(QIODevice::ReadOnly)) text = file.readAll();
+        repo->stagePart(rel, text, fi.isExecutable(), pick);
+        return;
+    }
+    if (action != QLatin1String("discard")) return;
+    // Put the staged version of those lines back.
+    QPointer<Workspace> self(this);
+    repo->readForDiscard(rel, [self, path, part, openTab](const QByteArray &index) {
+        if (!self) return;
+        OpenFile *target = openTab();
+        const QFileInfo fi(path);
+        if (!target && !fi.exists()) { self->setNotice(tr("The file was deleted. Discard the whole change to bring it back.")); return; }
+        if (fi.isSymLink()) return;
+        QByteArray disk;
+        if (!target) {
+            QFile file(path);
+            if (!file.open(QIODevice::ReadOnly)) { self->setNotice(tr("Couldn't open %1: %2").arg(fi.fileName(), file.errorString())); return; }
+            disk = file.readAll();
+        }
+        const QStringList a = GitParts::textLines(QString::fromUtf8(index)), b = GitParts::textLines(target ? target->doc()->text() : QString::fromUtf8(disk));
+        if (a != part.oldLines || b != part.newLines) {
+            self->setNotice(tr("The file has changed in the meantime. Look at the updated changes and try again."));
+            self->refreshFromDisk();
+            return;
+        }
+        if (!target) {
+            // Not open: straight on its bytes, so nothing but those lines is touched.
+            const int crlf = disk.count("\r\n"), all = disk.count('\n');
+            QByteArray old = index;
+            if (crlf * 2 > all && !old.contains('\r')) old.replace("\n", "\r\n");
+            QSaveFile out(path);
+            const QByteArray text = GitParts::composeBytes(old, disk, part.sel, true, crlf > 0 && crlf < all);
+            if (!out.open(QIODevice::WriteOnly) || out.write(text) != text.size() || !out.commit()) self->setNotice(tr("Couldn't save %1: %2").arg(fi.fileName(), out.errorString()));
+        } else {
+            QStringList result;
+            for (const auto &l : GitParts::compose(diffLines(a, b), a.size(), b.size(), part.sel, true)) result << (l.first ? b.at(l.second) : a.at(l.second));
+            // Only the lines that differ are replaced, so the caret and the undo history stay useful.
+            const QStringList lines = target->doc()->buffer().lines();
+            if (lines.size() > b.size()) result << QString();   // the line break at the end
+            QVector<TextRange> ranges;
+            QStringList texts;
+            for (const DiffHunk &h : diffLines(lines, result)) {
+                const bool atEnd = h.aStart + h.aCount >= lines.size();
+                QString text = result.mid(h.bStart, h.bCount).join(QLatin1Char('\n'));
+                TextPos start{h.aStart, 0}, end{h.aStart + h.aCount, 0};
+                if (atEnd) {
+                    end = {int(lines.size()) - 1, int(lines.last().size())};
+                    if (h.aStart > 0) { start = {h.aStart - 1, int(lines.at(h.aStart - 1).size())}; if (h.bCount > 0) text.prepend(QLatin1Char('\n')); }
+                } else if (h.bCount > 0) text += QLatin1Char('\n');
+                ranges << TextRange{start, end};
+                texts << text;
+            }
+            const bool clean = !target->isModified();
+            QString error;
+            target->doc()->replaceRanges(ranges, texts);
+            if (clean && !target->save(&error)) self->setNotice(error);
+        }
+        self->m_repos->refreshAll();
+        for (OpenFile *o : std::as_const(self->m_files)) if (o->diffSource() == path && o->diffKind() == QLatin1String("working")) self->refreshDiff(o);
     });
 }
 
 void Workspace::watchFile(OpenFile *f)
 {
-    connect(f, &OpenFile::saved, m_git, &GitRepo::refresh);
+    connect(f, &OpenFile::saved, this, [this, f] { if (GitRepo *r = m_repos->repoFor(f->path())) r->refresh(); });
     updateGutter(f);
 }
 int Workspace::newTerminal() { return m_terminals->newTerminal(rootPath()); }
@@ -231,7 +466,8 @@ void Workspace::setNotice(const QString &n)
 
 void Workspace::refreshFromDisk()
 {
-    m_git->refresh();
+    m_repos->refreshAll();
+    m_repos->rescan();
     m_lang->checkFiles();
 }
 
@@ -270,7 +506,8 @@ void Workspace::openFromCommandLine(const QString &arg)
 void Workspace::diskChanged()
 {
     m_index->refresh();
-    m_git->refresh();
+    m_repos->refreshAll();
+    m_repos->rescan();
     m_lang->checkFiles();
 }
 

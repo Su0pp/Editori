@@ -16,7 +16,11 @@ Popup {
     signal lineChosen(int line, int column)
     signal languageChosen(string name)
     signal branchChosen(string name, bool create)
+    signal mergeChosen(string name)
     property bool branchPicker: false
+    property var repo: null            // whose branches these are
+    property bool merging: false       // picking a branch to merge, not to switch to
+    property var prompt: null          // {describe, run} while asking for a line of text
     signal placeChosen(var place)
     property var places: null          // [{path, line, col, length, text, severity}] while listing places
     property string placesTitle
@@ -40,7 +44,14 @@ Popup {
         optionsTitle = title
         refresh()
     }
+    function openPrompt(title, describe, run) {
+        openWith("")
+        prompt = { describe: describe, run: run }
+        optionsTitle = title
+        refresh()
+    }
     function openPlaces(title, list) {
+        prompt = null
         options = null
         languagePicker = false
         branchPicker = false
@@ -53,6 +64,7 @@ Popup {
     }
     function openWith(prefix) {
         options = null
+        prompt = null
         places = null
         languagePicker = false
         branchPicker = false
@@ -62,8 +74,11 @@ Popup {
         field.input.forceActiveFocus()
         refresh()
     }
-    function openBranches() {
+    function openBranches(merge) {
+        merging = merge === true
+        repo = Workspace.git
         options = null
+        prompt = null
         places = null
         languagePicker = false
         branchPicker = true
@@ -71,11 +86,12 @@ Popup {
         field.text = ""
         open()
         field.input.forceActiveFocus()
-        Workspace.git.listBranches()
+        repo.listBranches()
         refresh()
     }
     function openLanguages() {
         options = null
+        prompt = null
         places = null
         branchPicker = false
         languagePicker = true
@@ -87,6 +103,13 @@ Popup {
 
     function refresh() {
         const t = field.text
+        if (prompt) {
+            mode = "prompt"
+            const typed = t.trim()
+            items = [{ html: prompt.describe(typed) + (typed === "" ? "" : " <b>" + typed.replace(/&/g, "&amp;").replace(/</g, "&lt;") + "</b>"), text: typed }]
+            list.currentIndex = 0
+            return
+        }
         if (options) {
             mode = "options"
             items = Workspace.fuzzyFilter(options.map(o => o.label), t).map(h => ({ html: h.html, run: options[h.index].run }))
@@ -106,12 +129,13 @@ Popup {
         }
         if (branchPicker) {
             mode = "branch"
-            const names = branchList.map(b => b.name)
-            const hits = Workspace.fuzzyFilter(names, t).map(h => ({ html: h.html + (branchList[h.index].remote ? "   <font color=\"" + Theme.comment + "\">remote</font>" : "")
-                                                                          + (branchList[h.index].name === Workspace.git.branch ? "   <font color=\"" + Theme.green + "\">current</font>" : ""),
-                                                                  name: branchList[h.index].name, create: false }))
+            const names = branchList.map(b => b.name).filter(n => !merging || n !== repo.branch)
+            const byName = n => branchList.find(b => b.name === n)
+            const hits = Workspace.fuzzyFilter(names, t).map(h => ({ html: h.html + (byName(names[h.index]).remote ? "   <font color=\"" + Theme.comment + "\">remote</font>" : "")
+                                                                          + (names[h.index] === repo.branch ? "   <font color=\"" + Theme.green + "\">current</font>" : ""),
+                                                                  name: names[h.index], create: false }))
             const exact = names.indexOf(t.trim()) >= 0
-            items = (t.trim() !== "" && !exact ? [{ html: "Create branch <b>" + t.trim().replace(/</g, "&lt;") + "</b>", name: t.trim(), create: true }] : []).concat(hits)
+            items = (t.trim() !== "" && !exact && !merging ? [{ html: "Create branch <b>" + t.trim().replace(/</g, "&lt;") + "</b>", name: t.trim(), create: true }] : []).concat(hits)
             list.currentIndex = 0
             return
         }
@@ -149,7 +173,8 @@ Popup {
         else if (mode === "line") { if (it.line !== undefined) { close(); lineChosen(it.line, it.col) } }
         else if (mode === "language") { close(); languageChosen(it.name) }
         else if (mode === "places") { close(); placeChosen(it.place) }
-        else if (mode === "branch") { close(); branchChosen(it.name, it.create) }
+        else if (mode === "branch") { close(); if (merging) mergeChosen(it.name); else branchChosen(it.name, it.create) }
+        else if (mode === "prompt") { const run = prompt.run; close(); run(it.text) }
     }
 
     Connections {
@@ -164,7 +189,7 @@ Popup {
         function onReadyChanged() { if (root.opened && root.mode === "files") root.refresh() }
     }
     Connections {
-        target: Workspace.git
+        target: root.repo
         function onBranchesReady(local, remote) {
             if (!root.branchPicker) return
             root.branchList = local.map(n => ({ name: n, remote: false })).concat(remote.map(n => ({ name: n, remote: true })))
@@ -192,7 +217,8 @@ Popup {
             fontSize: 15
             icon: root.mode === "commands" ? Icons.bolt : root.mode === "line" ? Icons.hash
                 : root.mode === "options" ? Icons.check : root.mode === "places" ? Icons.search : root.mode === "language" ? Icons.code : Icons.search
-            placeholder: root.options ? root.optionsTitle : root.places ? root.placesTitle : root.languagePicker ? "Select a language mode"
+            placeholder: root.options || root.prompt ? root.optionsTitle : root.places ? root.placesTitle : root.languagePicker ? "Select a language mode"
+                       : root.branchPicker && root.merging ? "Merge which branch into " + root.repo.branch + "?"
                        : root.branchPicker ? "Switch branch, or type a name to create one"
                        : "Search files by name   ·   > commands   ·   : line"
             onTextChanged: root.refresh()

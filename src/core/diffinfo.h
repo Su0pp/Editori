@@ -1,6 +1,7 @@
 #pragma once
 #include <QObject>
 #include <QStringList>
+#include <QVariantMap>
 #include <QVector>
 
 namespace DiffLineKind { enum : int { Context = 0, Added = 1, Removed = 2, Separator = 3 }; }
@@ -23,6 +24,17 @@ class DiffInfo : public QObject {
 public:
     explicit DiffInfo(QObject *parent = nullptr) : QObject(parent) {}
     void set(const InlineDiff &d) { m_kinds = d.kinds; m_old = d.oldNumbers; m_new = d.newNumbers; emit changed(); }
+    // The run of changed rows around one: {first, last}, or empty.
+    Q_INVOKABLE QVariantMap hunkAt(int row) const
+    {
+        if (!isChange(row)) return {};
+        int a = row, b = row;
+        while (isChange(a - 1)) --a;
+        while (isChange(b + 1)) ++b;
+        return {{QStringLiteral("first"), a}, {QStringLiteral("last"), b}};
+    }
+    Q_INVOKABLE bool hasChanges(int from, int to) const { for (int i = from; i <= to; ++i) if (isChange(i)) return true; return false; }
+    bool isChange(int row) const { const int k = m_kinds.value(row, 0); return k == DiffLineKind::Added || k == DiffLineKind::Removed; }
     int kindAt(int line) const { return m_kinds.value(line, DiffLineKind::Context); }
     int oldNumberAt(int line) const { return m_old.value(line, 0); }
     int newNumberAt(int line) const { return m_new.value(line, 0); }

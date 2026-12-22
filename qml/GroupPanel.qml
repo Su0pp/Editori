@@ -17,6 +17,7 @@ Rectangle {
     }
     signal closeRequested(int groupIndex, int index)
     signal splitRequested()
+    ConfirmDialog { id: partConfirm }
 
     radius: Theme.radiusPanel
     color: Theme.panel
@@ -167,6 +168,8 @@ Rectangle {
                         onPopupKey: (key) => fixPopup.visible ? fixPopup.key(key) : completionPopup.key(key)
                         onEscapePressed: Workspace.lang.closeSignature()
                         onDefinitionRequested: Workspace.lang.goToDefinition(ed.file)
+                        conflicts: ed.file.isDiff ? null : ed.file.conflicts
+                        onChangeBarClicked: (line, x, y) => changeMenu.offer(line, x, y)
                         onHoverAt: (line, col, r) => { if (!ed.file.isDiff) hoverCard.begin(line, col, r) }
                         diffInfo: ed.file.isDiff ? ed.file.diffInfo : null
                         onActiveFocusChanged: {
@@ -199,6 +202,39 @@ Rectangle {
                         view: code
                         file: ed.file
                         onFixRequested: (line, col) => { code.forceActiveFocus(); Workspace.lang.fixesAt(ed.file, line, col) }
+                    }
+                    Loader { active: ed.file.isDiff; sourceComponent: HunkBar { view: code; file: ed.file; parent: ed; onDiscardRequested: (part, whole) => partConfirm.ask("Discard " + (whole ? "this change?" : "these lines?"), (whole ? "It goes" : "They go") + " back to the staged version in " + ed.file.name.replace(" (changes)", "") + ". If the file is open you can undo it there.", "Discard", () => Workspace.changePart("discard", part)) } }
+                    Repeater {
+                        model: ed.file.isDiff ? 0 : Math.min(200, ed.file.conflicts.count)
+                        delegate: ConflictBar { view: code; conflicts: ed.file.conflicts }
+                    }
+                    Text {   // who last changed the caret's line
+                        id: blameNote
+                        readonly property var info: { Workspace.blame.revision; return Prefs.blame && Workspace.blame.file === ed.file && code.activeFocus && code.cursorCount === 1 && code.selectedChars === 0 ? Workspace.blame.at(code.cursorLine - 1) : ({}) }
+                        readonly property rect at: { code.contentY; code.contentX; code.lineHeight; code.cursorColumn; return info.text ? code.rectAt(code.cursorLine - 1, 100000) : Qt.rect(0, 0, 0, 0) }
+                        visible: !!info.text && width > 90 && at.y > -at.height && at.y < code.height && at.x > code.width - code.textAreaWidth - 1
+                        x: at.x + 34
+                        y: at.y + (at.height - height) / 2
+                        width: Math.min(implicitWidth, code.width - x - 12)
+                        elide: Text.ElideRight
+                        textFormat: Text.PlainText
+                        text: info.text || ""
+                        color: Theme.comment
+                        font.family: Theme.uiFont
+                        font.pixelSize: 12
+                        font.italic: true
+                    }
+                    ActionMenu {
+                        id: changeMenu
+                        function offer(line, px, py) {
+                            const f = ed.file, part = Workspace.pickPart(f, line, line, true)
+                            if (part === undefined) return
+                            show(px + 6, py + 6, [
+                                { text: "Stage this change", icon: Icons.plus, run: () => Workspace.changePart("stage", part) },
+                                { text: "Discard this change", icon: Icons.undo, danger: true, run: () => Workspace.changePart("discard", part) },
+                                null,
+                                { text: "Show all changes", icon: Icons.git, run: () => Workspace.openDiff(f.path, false) }])
+                        }
                     }
                     SignaturePopup { view: code; file: ed.file }
                     CompletionPopup { id: completionPopup; view: code; file: ed.file }

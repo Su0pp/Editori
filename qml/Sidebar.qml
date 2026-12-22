@@ -12,7 +12,12 @@ Rectangle {
     property string view: "files"
     function showSearch(prefill) { view = "search"; Qt.callLater(() => searchView.focusQuery(prefill)) }
     function showFiles() { view = "files" }
-    function showGit() { view = "git"; Qt.callLater(gitView.focusMessage) }
+    function showGit() { view = "git"; gitView.history = false; Qt.callLater(gitView.focusMessage) }
+    function showHistory(path) { view = "git"; gitView.showHistory(path) }
+    readonly property alias gitPane: gitView
+    signal mergePickerRequested()
+    signal stashRequested()
+    signal filesRequested(string title, var files)
     readonly property var git: Workspace.git
 
     // Files | Search switcher (M3 segmented pill)
@@ -60,7 +65,7 @@ Rectangle {
                             font.weight: Font.DemiBold
                         }
                         Rectangle {  // change count badge
-                            visible: modelData[0] === "git" && root.git.isRepo && root.git.stagedCount + root.git.changeCount > 0
+                            visible: modelData[0] === "git" && Workspace.repos.totalChanges > 0
                             anchors.verticalCenter: parent.verticalCenter
                             width: Math.max(18, badge.implicitWidth + 10)
                             height: 18
@@ -69,7 +74,7 @@ Rectangle {
                             Text {
                                 id: badge
                                 anchors.centerIn: parent
-                                text: root.git.stagedCount + root.git.changeCount
+                                text: Workspace.repos.totalChanges
                                 color: Theme.orange
                                 font.family: Theme.uiFont
                                 font.pixelSize: 10
@@ -97,6 +102,9 @@ Rectangle {
         onOpenDiff: (path, staged) => root.openDiff(path, staged)
         onOpenFile: (path) => root.openRequested(path, false)
         onBranchPickerRequested: root.branchPickerRequested()
+        onMergePickerRequested: root.mergePickerRequested()
+        onStashRequested: root.stashRequested()
+        onFilesRequested: (title, files) => root.filesRequested(title, files)
     }
 
     SearchView {
@@ -186,6 +194,7 @@ Rectangle {
                                    { text: "Move to Trash", icon: Icons.trash, danger: true, run: () => trash(path, name) }, null,
                                    { text: "Copy path", icon: Icons.copy, run: () => Workspace.copyText(path) },
                                    { text: "Copy relative path", icon: Icons.copy, run: () => Workspace.copyText(path.substring(Workspace.rootPath.length + 1)) }, null)
+        if (path !== "" && !isDir && Workspace.repos.repoOf(path)) acts.push({ text: "File history", icon: Icons.clock, run: () => showHistory(path) })
         acts.push({ text: "Open in file manager", icon: Icons.folderOpen, run: () => Workspace.showInFileManager(path === "" ? dir : path) },
                   { text: "Open in terminal", icon: Icons.terminal, run: () => root.openTerminalAt(dir) })
         menu.show(p.x, p.y, acts)
@@ -258,9 +267,8 @@ Rectangle {
             readonly property bool editing: draft || (root.renaming !== "" && root.renaming === path)
             readonly property bool current: !!Workspace.currentFile && path === Workspace.currentFile.path
             readonly property string gitStatus: {
-                root.git.statusRevision  // re-evaluate when statuses change
-                const rel = root.git.relativePath(path)
-                return rel === "" ? "" : isDir ? root.git.folderStatus(rel) : root.git.fileStatus(rel)
+                Workspace.repos.statusRevision  // re-evaluate when statuses change
+                return Workspace.repos.statusOf(path, isDir)
             }
             width: ListView.view.width
             height: 30

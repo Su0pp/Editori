@@ -8,6 +8,7 @@ class DiffInfo;
 #include "diffinfo.h"
 class Highlighter;
 class Diagnostics;
+class Conflicts;
 
 // One file (or untitled buffer) open in the editor, shared by every tab showing it.
 class OpenFile : public QObject {
@@ -25,6 +26,8 @@ class OpenFile : public QObject {
     Q_PROPERTY(QObject *gitGutter READ gitGutterObject CONSTANT)
     Q_PROPERTY(QObject *diagnostics READ diagnosticsObject CONSTANT)
     Q_PROPERTY(bool isDiff READ isDiff NOTIFY identityChanged)
+    Q_PROPERTY(QString diffKind READ diffKind NOTIFY identityChanged)   // "working", "staged", "commit" or ""
+    Q_PROPERTY(QObject *conflicts READ conflictsObject CONSTANT)
     Q_PROPERTY(bool isImage READ isImage NOTIFY identityChanged)
     Q_PROPERTY(int imageRevision READ imageRevision NOTIFY imageChanged)   // bumped when the picture changes on disk
     Q_PROPERTY(QObject *diffInfo READ diffInfoObject CONSTANT)
@@ -53,6 +56,18 @@ public:
     bool diffStaged() const { return m_diffStaged; }
     QObject *diffInfoObject() const;
     void makeDiff(const QString &sourcePath, bool staged);
+    // What a file changed in one commit: two fixed revisions, as for `git show`.
+    void makeCommitDiff(const QString &sourcePath, const QString &commit, const QString &oldSpec, const QString &newSpec);
+    QString diffKind() const { return !m_isDiff ? QString() : !m_newSpec.isEmpty() ? QStringLiteral("commit") : m_diffStaged ? QStringLiteral("staged") : QStringLiteral("working"); }
+    QString oldSpec() const { return m_oldSpec; }
+    QString newSpec() const { return m_newSpec; }
+    // The two sides the shown diff was made from.
+    void setDiffSides(const QStringList &a, const QStringList &b) { m_sideA = a; m_sideB = b; }
+    const QStringList &diffOld() const { return m_sideA; }
+    const QStringList &diffNew() const { return m_sideB; }
+    Conflicts *conflicts() const { return m_conflicts; }
+    QObject *conflictsObject() const;
+    QByteArray fileBytes() const;   // what is in the file, or what saving would write if it has been edited
     void setDiff(const InlineDiff &diff);
     // Left over from another folder: not part of this one's session.
     bool isGuest() const { return m_guest; }
@@ -101,7 +116,9 @@ private:
     Diagnostics *m_diagnostics;
     DiffInfo *m_diffInfo = nullptr;
     bool m_isDiff = false;
-    QString m_diffSource;
+    QString m_diffSource, m_oldSpec, m_newSpec;
+    QStringList m_sideA, m_sideB;
+    Conflicts *m_conflicts;
     bool m_diffStaged = false;
     QString m_path;
     QString m_untitledName;

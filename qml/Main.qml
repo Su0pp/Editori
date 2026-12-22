@@ -115,6 +115,8 @@ ApplicationWindow {
         bottomView = "problems"
         Qt.callLater(problemsPanel.focusList)
     }
+    // The problems pills: open the panel, or close it if that's what is showing.
+    function problemsClicked() { if (bottomShown && bottomView === "problems") hideBottom(); else showProblems() }
     function quickFix() { if (activeView) { activeView.forceActiveFocus(); Workspace.lang.requestFixes(Workspace.currentFile) } }
     function goToProblem(direction) {
         const p = Workspace.lang.nextProblem(Workspace.currentFile, direction)
@@ -129,6 +131,29 @@ ApplicationWindow {
     }
 
     function showGit() { win.sidebarShown = true; sidebar.showGit() }
+    function showHistory(path) { win.sidebarShown = true; sidebar.showHistory(path) }
+    // Stage, unstage or discard the selected lines, in a diff tab or the file itself.
+    function lines(action) {
+        const f = Workspace.currentFile
+        if (!f || !activeView) return
+        const s = activeView.selectedLines()
+        if (action === "stage" && f.diffKind === "staged") Workspace.setNotice("These lines are already staged.")
+        else if (action === "unstage" && f.diffKind !== "staged") Workspace.setNotice("Open the staged version of the file to unstage part of it.")
+        else Workspace.changePart(action, Workspace.pickPart(f, s.from, s.to, !s.any))
+    }
+    function showLineCommit() {
+        const f = Workspace.currentFile
+        const b = f && activeView && Workspace.blame.file === f ? Workspace.blame.at(activeView.caretLine()) : {}
+        if (!b.oid) { Workspace.setNotice(Prefs.blame ? "This line hasn't been committed yet." : "Turn on “Who changed this line” in the settings first."); return }
+        Workspace.openCommitDiff(Workspace.repos.repoOf(f.path), b.oid, b.rel, b.orig)
+    }
+    function nextConflict() {
+        const f = Workspace.currentFile
+        const line = f && !f.isDiff && activeView ? f.conflicts.next(activeView.caretLine(), 1) : -1
+        if (line < 0) { Workspace.setNotice("No conflicts in this file."); return }
+        activeView.goToPosition(line, 0)
+        activeView.forceActiveFocus()
+    }
     function openCurrentChanges() {
         const f = Workspace.currentFile
         if (f && !f.isUntitled && !f.isDiff && !Workspace.openDiff(f.path, false))
@@ -176,6 +201,10 @@ ApplicationWindow {
         quickOpen.openOptions("Indentation for " + f.name, [choice("2 spaces", true, 2), choice("3 spaces", true, 3), choice("4 spaces", true, 4), choice("8 spaces", true, 8),
                                                             choice("Tabs, 2 wide", false, 2), choice("Tabs, 4 wide", false, 4), choice("Tabs, 8 wide", false, 8)])
     }
+    function stashChanges() {
+        const git = Workspace.git
+        quickOpen.openPrompt("Name this stash, or leave it empty", (t) => t === "" ? "Stash all changes" : "Stash all changes as", (t) => git.stash(t))
+    }
     function pickFont() {
         const set = f => () => { Prefs.editorFont = f }
         quickOpen.openOptions("Editor font", [{ label: "Automatic", run: set("") }].concat(Prefs.monospaceFonts().map(f => ({ label: f, run: set(f) }))))
@@ -216,6 +245,19 @@ ApplicationWindow {
         { title: "Git: Pull", keys: "", run: () => Workspace.git.pull() },
         { title: "Git: Push", keys: "", run: () => Workspace.git.push() },
         { title: "Git: Refresh", keys: "", run: () => Workspace.git.refresh() },
+        { title: "Git: Fetch", keys: "", run: () => Workspace.git.fetch() },
+        { title: "Git: Merge Branch…", keys: "", run: () => quickOpen.openBranches(true) },
+        { title: "Git: Stage Selected Lines", keys: "", run: () => lines("stage") },
+        { title: "Git: Unstage Selected Lines", keys: "", run: () => lines("unstage") },
+        { title: "Git: Discard Selected Lines", keys: "", run: () => lines("discard") },
+        { title: "Git: Amend Last Commit", keys: "", run: () => { showGit(); sidebar.gitPane.amend(Workspace.git) } },
+        { title: "Git: Undo Last Commit", keys: "", run: () => { showGit(); sidebar.gitPane.undoCommit(Workspace.git) } },
+        { title: "Git: Stash All Changes…", keys: "", run: () => stashChanges() },
+        { title: "Git: Show History", keys: "", run: () => showHistory("") },
+        { title: "Git: Show File History", keys: "", run: () => { const f = Workspace.currentFile; if (f && !f.isUntitled) showHistory(f.path) } },
+        { title: "Git: Show This Line's Commit", keys: "", run: () => showLineCommit() },
+        { title: "Git: Go to Next Conflict", keys: "", run: () => nextConflict() },
+        { title: "Git: Toggle Who Changed This Line", keys: "", run: () => Prefs.blame = !Prefs.blame },
         { title: "File: New File", keys: "Ctrl+N", run: () => Workspace.newFile() },
         { title: "File: Open Folder…", keys: "Ctrl+O", run: () => pickFolder() },
         { title: "File: Open File…", keys: "Ctrl+Alt+O", run: () => pickFile() },
@@ -384,7 +426,8 @@ ApplicationWindow {
         commands: win.commands
         onFileChosen: (path) => Workspace.openFile(path, false)
         onLineChosen: (line, col) => { if (win.activeView) win.activeView.goToPosition(line - 1, col - 1); Qt.callLater(win.focusActive) }
-        onBranchChosen: (name, create) => { if (create) Workspace.git.createBranch(name); else Workspace.git.checkout(name) }
+        onMergeChosen: (name) => repo.mergeBranch(name)
+        onBranchChosen: (name, create) => { if (create) repo.createBranch(name); else repo.checkout(name) }
         onPlaceChosen: (p) => win.jumpTo(p.path, p.line, p.col, p.severity > 0 ? 0 : p.length)
         onLanguageChosen: (name) => { if (Workspace.currentFile) Workspace.currentFile.setLanguage(name); Qt.callLater(win.focusActive) }
         onClosed: {
@@ -411,6 +454,9 @@ ApplicationWindow {
             onOpenMatch: (path, line, col, length) => win.openAt(path, line, col, length)
             onOpenDiff: (path, staged) => Workspace.openDiff(path, staged)
             onBranchPickerRequested: quickOpen.openBranches()
+            onMergePickerRequested: quickOpen.openBranches(true)
+            onStashRequested: win.stashChanges()
+            onFilesRequested: (title, files) => quickOpen.openOptions(title, files)
             onOpenFolderRequested: win.pickFolder()
             onOpenTerminalAt: (dir) => { win.bottomShown = true; win.bottomView = "terminal"; Workspace.terminals.newTerminal(dir); Qt.callLater(terminalPanel.focusTerminal) }
         }
@@ -494,7 +540,8 @@ ApplicationWindow {
             visible: height > 1
             Behavior on height { enabled: !bottomHandle.pressed; NumberAnimation { id: bottomAnim; duration: Theme.durMed; easing.type: Easing.OutCubic } }
             function select(view) {
-                if (view === "problems") win.showProblems()
+                if (view === win.bottomView) win.hideBottom()
+                else if (view === "problems") win.showProblems()
                 else { win.bottomView = view; if (Workspace.terminals.count === 0) Workspace.newTerminal(); Qt.callLater(terminalPanel.focusTerminal) }
             }
             TerminalPanel {
@@ -543,7 +590,7 @@ ApplicationWindow {
             onGoToLineRequested: quickOpen.openWith(":")
             onLanguageRequested: quickOpen.openLanguages()
             onBranchRequested: quickOpen.openBranches()
-            onProblemsRequested: win.showProblems()
+            onProblemsRequested: win.problemsClicked()
             onIndentRequested: win.pickIndent()
             onSettingsRequested: settings.show()
         }

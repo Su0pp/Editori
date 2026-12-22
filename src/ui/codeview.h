@@ -13,6 +13,7 @@ class FindController;
 class GitGutter;
 class DiffInfo;
 class Diagnostics;
+class Conflicts;
 class QTextLayout;
 
 // Custom code editor surface: paints only visible lines, handles VS Code-style
@@ -49,6 +50,8 @@ class CodeView : public QQuickPaintedItem {
     Q_PROPERTY(QObject *diagnostics READ diagnostics WRITE setDiagnostics NOTIFY diagnosticsChanged)
     // While a completion list is showing, its navigation keys go to popupKey() instead of the text.
     Q_PROPERTY(bool popupOpen MEMBER m_popupOpen NOTIFY popupOpenChanged)
+    Q_PROPERTY(QObject *conflicts READ conflicts WRITE setConflicts NOTIFY conflictsChanged)
+    Q_PROPERTY(int hoveredLine READ hoveredLine NOTIFY hoveredLineChanged)   // under the pointer, or -1
     Q_PROPERTY(QObject *diffInfo READ diffInfo WRITE setDiffInfo NOTIFY diffInfoChanged)
 
 public:
@@ -101,6 +104,11 @@ public:
     void setGitGutter(QObject *o);
     QObject *diffInfo() const;
     void setDiffInfo(QObject *o);
+    QObject *conflicts() const;
+    void setConflicts(QObject *o);
+    int hoveredLine() const { return m_hoveredLine; }
+    // Lines the primary selection covers: {from, to, any}.
+    Q_INVOKABLE QVariantMap selectedLines() const;
     QObject *diagnostics() const;
     void setDiagnostics(QObject *o);
     // Where a character sits in this item (0-based line and character offset).
@@ -128,6 +136,9 @@ signals:
     void diffInfoChanged();
     void diagnosticsChanged();
     void popupOpenChanged();
+    void conflictsChanged();
+    void hoveredLineChanged();
+    void changeBarClicked(int line, qreal x, qreal y);   // the coloured bar beside a changed line
     void typed(const QString &text);          // typed by the user, after it was inserted
     void completionRequested();
     void popupKey(int key);
@@ -177,6 +188,8 @@ private:
     const Cursor &viewPrimary() const;
     void releaseDocument();
     void endHover();
+    void setHoveredLine(int line);
+    bool onChangeBar(QPointF pt, int line) const;
     void setLink(TextPos a, int length);
 
     QPointer<Document> m_doc;
@@ -188,6 +201,8 @@ private:
     bool m_keepViewOnReset = false;
     QPointer<QObject> m_diff;     // DiffInfo for read-only diff documents
     QPointer<QObject> m_diags;    // Diagnostics
+    QPointer<Conflicts> m_conflicts;
+    int m_hoveredLine = -1;
     bool m_popupOpen = false;
     QTimer m_hoverTimer;
     QPointF m_hoverPt;
