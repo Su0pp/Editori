@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Editori VERSION 1.5 LANGUAGES CXX)
+project(Editori VERSION 1.6.1 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -11,10 +11,16 @@ find_package(KF6SyntaxHighlighting REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(VTERM REQUIRED IMPORTED_TARGET vterm>=0.3)
 
+# Markdown parser. Qt has the same one inside; another name keeps the two apart.
+add_library(md4c_editori STATIC third_party/md4c/md4c.c)
+target_include_directories(md4c_editori PUBLIC third_party/md4c)
+target_compile_definitions(md4c_editori PUBLIC md_parse=editori_md_parse PRIVATE MD4C_USE_UTF8)
+set_target_properties(md4c_editori PROPERTIES POSITION_INDEPENDENT_CODE ON AUTOMOC OFF)
+
 file(GLOB CORE_SOURCES CONFIGURE_DEPENDS src/core/*.cpp src/core/*.h)
 add_library(editoricore STATIC ${CORE_SOURCES})
 target_include_directories(editoricore PUBLIC src/core)
-target_link_libraries(editoricore PUBLIC Qt6::Core Qt6::Gui KF6::SyntaxHighlighting)
+target_link_libraries(editoricore PUBLIC Qt6::Core Qt6::Gui KF6::SyntaxHighlighting PRIVATE md4c_editori)
 
 file(GLOB TERM_SOURCES CONFIGURE_DEPENDS src/term/*.cpp src/term/*.h)
 add_library(editoriterm STATIC ${TERM_SOURCES})

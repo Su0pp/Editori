@@ -76,6 +76,18 @@ Built in C++ and Qt Quick.
 - Shell keys such as Ctrl+R, Ctrl+W and Ctrl+F go to the shell. Only a few editor shortcuts (Ctrl+P, Ctrl+`, ...)
   stay with Editori.
 
+**Markdown preview**
+- Ctrl+Shift+V shows a Markdown file the way it reads, beside its text or instead of it. It follows what you type, and the
+  two sides scroll together.
+- GitHub's Markdown: tables, task lists, highlighted code, local pictures and the HTML that READMEs use. Links open in
+  Editori, or in the browser for web addresses.
+- Very long files, which take over half a second to lay out, are brought up to date when you save.
+- Nothing is downloaded: pictures and badges from the web show as a label.
+
+**Colour swatches**
+- A small square before each colour in the code: hex, `rgb()`, `hsl()`, `Qt.rgba()`, `QColor()`, Hyprland's
+  `rgba(7aa2f7ee)`, and names in CSS and QML. Click it for a colour picker, which writes the colour back in the same form.
+
 **Snippets**
 - Snippets show up in the completion list as you type. Tab and Shift+Tab go through the places to fill in, and a name used
   several times is written everywhere at once.
@@ -311,6 +323,7 @@ Copy or cut with nothing selected takes the whole line, and pasting it inserts a
 |---|---|
 | Suggest completions | Ctrl+Space |
 | Go to definition | F12 or Ctrl+click |
+| Markdown preview | Ctrl+Shift+V |
 | Find all references | Shift+F12 |
 | Go to matching bracket | Ctrl+Shift+\ |
 | Go back / forward | Alt+Left / Alt+Right |
@@ -359,7 +372,8 @@ matcher, find/replace, project search, the terminal and file I/O. `tests/manual/
 ### Project layout
 
 ```
-src/core/   text buffer, document (cursors, editing, undo), highlighter, colour scheme, find/replace, conflict markers, snippets
+src/core/   text buffer, document (cursors, editing, undo), highlighter, colour scheme, find/replace, conflict markers, snippets,
+            Markdown to HTML, colours in code
 src/app/    workspace, open files, editor groups, file tree, file index, fuzzy matcher, project search, git
             (status, staging parts of files, history, blame, several repositories),
             language service and quick fixes, problems list, tasks, snippets, shortcuts, system file picker
@@ -368,6 +382,7 @@ src/term/   pty process, libvterm terminal session, terminal tabs and panes, lin
 src/ui/     the CodeView editor and TerminalView surfaces, and the SVG icon item
 qml/        the user interface (Qt Quick)
 tests/      Qt Test unit tests
+third_party/ md4c, the Markdown parser (MIT)
 data/       desktop entry, icon, built-in snippets
 ```
 
@@ -380,5 +395,5 @@ Bug reports and pull requests are welcome. Please open an issue first for larger
 
 Editori is free software, licensed under the [GNU General Public License v3.0](LICENSE).
 
-Editori uses [Qt](https://www.qt.io/) (LGPLv3), [KSyntaxHighlighting](https://invent.kde.org/frameworks/syntax-highlighting) (MIT)
-and [libvterm](https://www.leonerd.org.uk/code/libvterm/) (MIT).
+Editori uses [Qt](https://www.qt.io/) (LGPLv3), [KSyntaxHighlighting](https://invent.kde.org/frameworks/syntax-highlighting) (MIT),
+[libvterm](https://www.leonerd.org.uk/code/libvterm/) (MIT) and [MD4C](https://github.com/mity/md4c) (MIT).

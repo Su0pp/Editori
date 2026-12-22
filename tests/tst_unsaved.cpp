@@ -6,7 +6,9 @@
 #include "prefs.h"
 #include "terminalview.h"
 #include "terminalsession.h"
+#include <QFontDatabase>
 #include <QPainter>
+#include <QRawFont>
 #include <QQuickWindow>
 #include <QStandardPaths>
 #include <QSysInfo>
@@ -378,6 +380,10 @@ private slots:
         s.start("/bin/sh", {"-c", "printf '\\033[42;30m\\357\\200\\225 \\033[0m\\n\\033[30m\\357\\200\\225 \\033[0m'; sleep 5"}, QDir::tempPath());
         w.show();
         QTRY_VERIFY(!s.cell(1, 0).text.isEmpty());
+        // Without a font for it a box is drawn instead, too faint to measure
+        const QStringList families = QFontDatabase::families();
+        if (std::none_of(families.begin(), families.end(), [](const QString &f) { return QRawFont::fromFont(QFont(f)).supportsCharacter(uint(0xf015)); }))
+            QSKIP("No font here has the icon");
         auto ink = [&](int row) {   // how far right the icon's own colour reaches
             QImage img(400, 200, QImage::Format_RGB32);
             img.fill(row == 0 ? s.cell(0, 1).bg : QColor(Qt::white));

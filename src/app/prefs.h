@@ -21,6 +21,7 @@ class Prefs : public QObject {
     Q_PROPERTY(bool restoreSession READ restoreSession WRITE setRestoreSession NOTIFY restoreSessionChanged)
     Q_PROPERTY(bool keepUnsaved READ keepUnsaved WRITE setKeepUnsaved NOTIFY keepUnsavedChanged)
     Q_PROPERTY(bool snippets READ snippets WRITE setSnippets NOTIFY snippetsChanged)
+    Q_PROPERTY(bool swatches READ swatches WRITE setSwatches NOTIFY swatchesChanged)
     Q_PROPERTY(double terminalFontSize READ terminalFontSize WRITE setTerminalFontSize NOTIFY terminalFontSizeChanged)
     Q_PROPERTY(QString terminalShell READ terminalShell WRITE setTerminalShell NOTIFY terminalShellChanged)
 public:
@@ -58,6 +59,8 @@ public:
     void setKeepUnsaved(bool v);
     bool snippets() const { return m_snippets; }
     void setSnippets(bool v);
+    bool swatches() const { return m_swatches; }
+    void setSwatches(bool v);
     double terminalFontSize() const { return m_terminalFontSize; }
     void setTerminalFontSize(double v);
     QString terminalShell() const { return m_terminalShell; }
@@ -79,6 +82,7 @@ signals:
     void restoreSessionChanged();
     void keepUnsavedChanged();
     void snippetsChanged();
+    void swatchesChanged();
     void terminalFontSizeChanged();
     void terminalShellChanged();
 
@@ -98,6 +102,7 @@ private:
     bool m_restoreSession = true;
     bool m_keepUnsaved = true;
     bool m_snippets = true;
+    bool m_swatches = true;
     double m_terminalFontSize = 10.5;
     QString m_terminalShell = QString();
 };

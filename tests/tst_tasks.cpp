@@ -351,7 +351,15 @@ private slots:
         QVERIFY(child > 0 && ::kill(child, 0) == 0);
         l.stopTask(l.currentTab());
         QTRY_COMPARE_WITH_TIMEOUT(s->taskState(), QString("stopped"), 9000);
-        QTRY_VERIFY(::kill(child, 0) != 0);
+        // Gone, or ended and only waiting to be collected (in a container there may be nobody to do that)
+        const auto alive = [child] {
+            QFile stat(QStringLiteral("/proc/%1/stat").arg(child));
+            if (!stat.open(QIODevice::ReadOnly)) return false;
+            const QByteArray line = stat.readAll();
+            const char state = line.mid(line.lastIndexOf(')') + 2, 1).at(0);
+            return state != 'Z' && state != 'X';
+        };
+        QTRY_VERIFY(!alive());
     }
     void nextRunStartsClean() {
         TerminalList l;

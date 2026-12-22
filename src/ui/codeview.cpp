@@ -114,6 +114,7 @@ void CodeView::setDocumentObject(QObject *o)
     m_doc = d;
     m_saved = {Cursor{}};
     m_savedPrimary = 0;
+    m_swatchRoom = 0;
     if (m_doc) {
         if (!m_doc->cursorOwner()) m_doc->setCursorOwner(this);
         else { m_saved = m_doc->cursors(); m_savedPrimary = m_doc->primaryIndex(); }
@@ -377,7 +378,7 @@ qreal CodeView::contentHeight() const
 
 qreal CodeView::contentWidth() const
 {
-    return (m_longestLine + 4) * m_charWidth;
+    return (m_longestLine + 4) * m_charWidth + (m_swatches ? m_swatchRoom : 0);
 }
 
 void CodeView::setContentY(qreal y)
@@ -453,13 +454,96 @@ QTextLayout *CodeView::layoutFor(int line)
             layout->setFormats(clipped);
         }
     }
+    QVector<ColorLiteral> colors;
+    if (m_swatches && m_hl) colors = ColorLiterals::find(text, m_hl->definitionName());
+    if (!colors.isEmpty()) {
+        // Room for the squares: the character before a colour (its last one, if there's none) gets space after it.
+        QVector<QTextLayout::FormatRange> fr = layout->formats();
+        for (ColorLiteral &c : colors) {
+            QTextLayout::FormatRange r;
+            c.squareAfter = c.start == 0 || text.at(c.start - 1) == QLatin1Char('\t');   // a tab takes no spacing
+            r.start = c.squareAfter ? c.start + c.length - 1 : c.start - 1;
+            r.length = 1;
+            for (const auto &f : std::as_const(fr)) if (f.start <= r.start && r.start < f.start + f.length) r.format = f.format;
+            r.format.setFontLetterSpacingType(QFont::AbsoluteSpacing);
+            r.format.setFontLetterSpacing(swatchSize() + 5);
+            QVector<QTextLayout::FormatRange> cut;   // formats mustn't overlap
+            for (const auto &f : std::as_const(fr)) {
+                if (r.start < f.start || r.start >= f.start + f.length) { cut << f; continue; }
+                if (r.start > f.start) cut << QTextLayout::FormatRange{f.start, r.start - f.start, f.format};
+                if (r.start + 1 < f.start + f.length) cut << QTextLayout::FormatRange{r.start + 1, f.start + f.length - r.start - 1, f.format};
+            }
+            fr = cut << r;
+        }
+        layout->setFormats(fr);
+        const qreal room = colors.size() * (swatchSize() + 5);
+        if (room > m_swatchRoom) {   // lines got longer than their letters
+            m_swatchRoom = room;
+            QMetaObject::invokeMethod(this, [this] { emit contentSizeChanged(); }, Qt::QueuedConnection);
+        }
+    }
     layout->beginLayout();
     QTextLine tl = layout->createLine();
     if (tl.isValid()) { tl.setLineWidth(1e7); tl.setPosition(QPointF(0, 0)); }
     layout->endLayout();
     QTextLayout *raw = layout.get();
-    m_layouts.emplace(line, LineLayout{text, std::move(layout)});
+    m_layouts.emplace(line, LineLayout{text, std::move(layout), colors});
     return raw;
+}
+
+QRectF CodeView::swatchRect(int line, const ColorLiteral &c)
+{
+    const qreal size = swatchSize();
+    const qreal x = !c.squareAfter ? xForPos({line, c.start}) - size - 3 : xForPos({line, c.start + c.length}) - size - 1;
+    return QRectF(textLeft() - m_contentX + x, line * m_lineHeight - m_contentY + (m_lineHeight - size) / 2, size, size);
+}
+
+const ColorLiteral *CodeView::swatchAt(QPointF pt, int *line)
+{
+    if (!m_doc || !m_swatches || pt.x() < textLeft()) return nullptr;
+    *line = int(qFloor((pt.y() + m_contentY) / m_lineHeight));
+    if (*line < 0 || *line >= m_doc->lineCount()) return nullptr;
+    layoutFor(*line);
+    for (const ColorLiteral &c : m_layouts.at(*line).colors) if (swatchRect(*line, c).adjusted(-1, -2, 1, 2).contains(pt)) return &c;
+    return nullptr;
+}
+
+void CodeView::setSwatches(bool on)
+{
+    if (on == m_swatches) return;
+    m_swatches = on;
+    invalidateLayouts();
+    update();
+    emit swatchesChanged();
+}
+
+// `at` is only good while the text there is still what was clicked.
+static bool literalAt(const Document *doc, const QVariantMap &at, const QString &language, ColorLiteral *out)
+{
+    const int line = at.value(QStringLiteral("line")).toInt(), start = at.value(QStringLiteral("start")).toInt();
+    if (!doc || line < 0 || line >= doc->lineCount()) return false;
+    for (const ColorLiteral &c : ColorLiterals::find(doc->line(line), language))
+        if (c.start == start && doc->line(line).mid(c.start, c.length) == at.value(QStringLiteral("text")).toString()) { *out = c; return true; }
+    return false;
+}
+
+QString CodeView::colorText(const QVariantMap &at, const QColor &color) const
+{
+    ColorLiteral c;
+    if (!m_hl || !literalAt(m_doc, at, m_hl->definitionName(), &c)) return {};
+    return ColorLiterals::write(m_doc->line(at.value(QStringLiteral("line")).toInt()), c, color);
+}
+
+bool CodeView::setColorAt(const QVariantMap &at, const QColor &color)
+{
+    ColorLiteral c;
+    if (!m_doc || !m_hl || m_doc->isReadOnly() || !literalAt(m_doc, at, m_hl->definitionName(), &c)) return false;
+    const int line = at.value(QStringLiteral("line")).toInt();
+    const QString text = ColorLiterals::write(m_doc->line(line), c, color);
+    if (text == m_doc->line(line).mid(c.start, c.length)) return true;
+    claimCursors();
+    m_doc->replaceRanges({{{line, c.start}, {line, c.start + c.length}}}, {text});
+    return true;
 }
 
 qreal CodeView::xForPos(TextPos p)
@@ -643,6 +727,26 @@ void CodeView::paint(QPainter *p)
         QTextLayout *l = layoutFor(line);
         const qreal y = line * m_lineHeight - m_contentY + m_ascentPad;
         l->draw(p, QPointF(tx, y));
+        const auto it = m_layouts.find(line);
+        if (it == m_layouts.end() || it->second.colors.isEmpty()) continue;
+        const QVector<ColorLiteral> colors = it->second.colors;   // measuring may drop the cache
+        for (const ColorLiteral &c : colors) {
+            const QRectF r = swatchRect(line, c);
+            QPainterPath shape;
+            shape.addRoundedRect(r, 3.5, 3.5);
+            if (c.color.alpha() < 255) {   // half of it as it would be if it were solid
+                p->save();
+                p->setClipPath(shape, Qt::IntersectClip);
+                p->fillRect(r, TokyoTheme::ui(TokyoTheme::Outline));
+                p->fillRect(QRectF(r.topLeft(), r.size() / 2), Qt::white);
+                p->fillRect(QRectF(r.center(), r.size() / 2), Qt::white);
+                p->fillRect(r, c.color);
+                p->restore();
+            } else p->fillPath(shape, c.color);
+            p->setPen(QPen(tinted(TokyoTheme::Fg, 90), 1));
+            p->drawPath(shape);
+            p->setPen(m_textColor);
+        }
     }
 
     // Problems: a wavy underline in the severity's colour (dots for hints).
@@ -1107,6 +1211,14 @@ void CodeView::mousePressEvent(QMouseEvent *e)
 
     const TextPos p = posAt(pt);
     endHover();
+    int swatchLine = 0;
+    if (const ColorLiteral *c = e->button() == Qt::LeftButton && !e->modifiers() && !m_doc->isReadOnly() ? swatchAt(pt, &swatchLine) : nullptr) {
+        m_clickCount = 0;
+        const QVariantMap at{{QStringLiteral("line"), swatchLine}, {QStringLiteral("start"), c->start}, {QStringLiteral("text"), m_doc->line(swatchLine).mid(c->start, c->length)}};
+        emit swatchClicked(at, c->color, swatchRect(swatchLine, *c));
+        e->accept();
+        return;
+    }
     if (e->button() == Qt::LeftButton && !e->modifiers() && onChangeBar(pt, p.line)) {
         m_clickCount = 0;
         emit changeBarClicked(p.line, pt.x(), pt.y());
@@ -1205,7 +1317,8 @@ void CodeView::hoverMoveEvent(QHoverEvent *e)
         }
     }
     setLink({}, 0);
-    setCursor(under >= 0 && onChangeBar(pt, under) ? Qt::PointingHandCursor : Qt::IBeamCursor);
+    int line = 0;
+    setCursor(under >= 0 && (onChangeBar(pt, under) || swatchAt(pt, &line)) ? Qt::PointingHandCursor : Qt::IBeamCursor);
 }
 
 void CodeView::hoverLeaveEvent(QHoverEvent *e)

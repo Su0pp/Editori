@@ -17,6 +17,8 @@ Rectangle {
     }
     signal closeRequested(int groupIndex, int index)
     signal splitRequested()
+    signal linkRequested(string kind, string target, int line)   // from a Markdown preview
+    readonly property var current: { editors.count; return group && group.currentIndex >= 0 ? editors.itemAt(group.currentIndex) : null }
     ConfirmDialog { id: partConfirm }
 
     radius: Theme.radiusPanel
@@ -26,7 +28,15 @@ Rectangle {
     border.color: isActive && Workspace.groupCount > 1 ? Theme.tint(Theme.blue, 0.28) : "transparent"
     Behavior on border.color { ColorAnimation { duration: Theme.durMed } }
 
-    function openFind(withReplace) { findBar.show(withReplace) }
+    function openFind(withReplace) { showCode(); findBar.show(withReplace) }
+    // Makes sure the text itself can be seen, for something that is about to happen in it.
+    function showCode() { if (current && current.preview === "only") current.preview = "side" }
+    // "off", "side" or "only"; the same again turns it off.
+    function setPreview(mode) {
+        if (!current || !current.markdown) return
+        current.preview = current.preview === mode ? "off" : mode
+        Qt.callLater(focusEditor)
+    }
     function renameSymbol() {
         const it = group ? editors.itemAt(group.currentIndex) : null
         if (it) it.beginRename()
@@ -35,8 +45,8 @@ Rectangle {
     function viewStates() {
         const out = []
         for (let i = 0; i < editors.count; ++i) {
-            const v = editors.itemAt(i) ? editors.itemAt(i).view : null
-            out.push(v ? { line: v.caretLine(), col: v.caretColumn(), y: Math.round(v.contentY) } : {})
+            const it = editors.itemAt(i), v = it ? it.editor : null
+            out.push(v ? Object.assign({ line: v.caretLine(), col: v.caretColumn(), y: Math.round(v.contentY) }, it.preview !== "off" ? { reader: it.preview, share: it.previewShare } : {}) : {})
         }
         return out
     }
@@ -57,7 +67,7 @@ Rectangle {
     function focusEditor() {
         if (!isActive || !group) return
         const it = editors.itemAt(group.currentIndex)
-        const target = it ? it.view || it.picture : null
+        const target = it ? it.view || it.picture || it.reader : null
         if (target && !target.activeFocus) target.forceActiveFocus()
     }
 
@@ -92,11 +102,14 @@ Rectangle {
         }
 
         // Breadcrumb
+        RowLayout {
+        Layout.fillWidth: true
+        Layout.leftMargin: 26
+        Layout.rightMargin: 14
+        Layout.bottomMargin: 6
+        spacing: 2
         Text {
             Layout.fillWidth: true
-            Layout.leftMargin: 26
-            Layout.rightMargin: 16
-            Layout.bottomMargin: 6
             readonly property string rel: panel.currentFile ? (panel.currentFile.isUntitled ? panel.currentFile.name
                                                                 : Workspace.relativePath(panel.currentFile.path)) : ""
             text: rel.split("/").join("  ›  ")
@@ -104,6 +117,20 @@ Rectangle {
             color: Theme.comment
             font.family: Theme.uiFont
             font.pixelSize: 12
+        }
+        Repeater {
+            model: panel.current && panel.current.markdown ? [["off", Icons.code, "Text only", ""], ["side", Icons.split, "Text and preview", KeyMap.hints["markdown.preview-side"] || ""],
+                                                              ["only", Icons.eye, "Preview only", KeyMap.hints["markdown.preview-only"] || ""]] : 0
+            delegate: IconButton {
+                required property var modelData
+                readonly property bool on: panel.current !== null && panel.current.preview === modelData[0]
+                size: 26
+                icon: modelData[1]
+                iconColor: on ? Theme.blue : Theme.comment
+                tooltip: modelData[2] + modelData[3]
+                onClicked: { Workspace.focusGroup(panel.groupIndex); if (!on) panel.setPreview(modelData[0]) }
+            }
+        }
         }
 
         Item {
@@ -114,7 +141,7 @@ Rectangle {
                 z: 10
                 anchors.top: parent.top
                 anchors.right: parent.right
-                anchors.rightMargin: 22
+                anchors.rightMargin: 22 + (panel.current ? panel.current.previewWidth : 0)
                 finder: findCtl
                 view: panel.currentView
             }
@@ -125,13 +152,24 @@ Rectangle {
                     id: ed
                     required property int index
                     required property var file
-                    readonly property var view: file.isImage ? null : code
+                    readonly property var view: file.isImage || preview === "only" ? null : code
+                    readonly property alias editor: code
+                    readonly property var reader: readerLoader.item ? readerLoader.item.reader : null
+                    readonly property bool markdown: !file.isDiff && !file.isImage && file.languageName === "Markdown"
+                    onMarkdownChanged: if (!markdown) preview = "off"
+                    property string preview: "off"
+                    property real previewShare: 0.5
+                    readonly property real previewWidth: preview === "off" ? 0 : preview === "only" ? width : Math.round(width * previewShare)
+                    readonly property real codeWidth: width - previewWidth
                     function beginRename() { renameBox.begin() }
                     anchors.fill: parent
                     visible: index === panel.group.currentIndex
                     Component.onCompleted: {
                         const v = Workspace.takeView(panel.groupIndex, file)
-                        if (v.path !== undefined || v.untitled !== undefined) code.restoreView(v.line || 0, v.col || 0, v.y || 0)
+                        if (v.path !== undefined || v.untitled !== undefined) {
+                            if (markdown && (v.reader === "side" || v.reader === "only")) { previewShare = v.share || 0.5; preview = v.reader }
+                            code.restoreView(v.line || 0, v.col || 0, v.y || 0)
+                        }
                     }
                     readonly property var picture: pictureLoader.item
                     Loader {
@@ -142,10 +180,12 @@ Rectangle {
                     }
                     CodeView {
                         id: code
-                        visible: !ed.file.isImage
-                        enabled: !ed.file.isImage && ed.index === panel.group.currentIndex   // a tab that isn't showing never takes keys
+                        visible: !ed.file.isImage && ed.preview !== "only"
+                        enabled: !ed.file.isImage && ed.preview !== "only" && ed.index === panel.group.currentIndex   // a tab that isn't showing never takes keys
                         anchors.fill: parent
-                        anchors.rightMargin: mini.visible ? mini.width + 4 : 4
+                        anchors.rightMargin: (ed.preview === "side" ? ed.previewWidth : 0) + (mini.visible ? mini.width + 4 : 4)
+                        swatches: Prefs.swatches
+                        onSwatchClicked: (at, color, rect) => { code.forceActiveFocus(); if (!ed.file.isDiff) colorPicker.show(at, color, rect) }
                         baseFontSize: Prefs.fontSize
                         fontFamily: Prefs.editorFont
                         lineSpacing: Prefs.lineSpacing
@@ -180,8 +220,8 @@ Rectangle {
                     }
                     MiniMap {
                         id: mini
-                        visible: Prefs.minimap && ed.width > 460 && !ed.file.isImage
-                        anchors { top: parent.top; bottom: parent.bottom; right: parent.right; rightMargin: 6 }
+                        visible: Prefs.minimap && ed.codeWidth > 460 && !ed.file.isImage
+                        anchors { top: parent.top; bottom: parent.bottom; right: parent.right; rightMargin: 6 + ed.previewWidth }
                         width: 100
                         view: code
                         sliderColor: Theme.outline
@@ -237,12 +277,27 @@ Rectangle {
                                 { text: "Show all changes", icon: Icons.git, run: () => Workspace.openDiff(f.path, false) }])
                         }
                     }
+                    ColorPicker { id: colorPicker; view: code; parent: ed }
+                    Loader {
+                        id: readerLoader
+                        active: ed.preview !== "off"
+                        anchors { top: parent.top; bottom: parent.bottom; right: parent.right }
+                        width: ed.previewWidth
+                        sourceComponent: MarkdownPane {
+                            file: ed.file
+                            code: ed.editor
+                            beside: ed.preview === "side"
+                            onFocused: Workspace.activeGroupIndex = panel.groupIndex
+                            onDragged: (dx) => ed.previewShare = Math.max(0.2, Math.min(0.8, (ed.previewWidth - dx) / ed.width))
+                            onLinkRequested: (kind, target, line) => panel.linkRequested(kind, target, line)
+                        }
+                    }
                     SignaturePopup { view: code; file: ed.file }
                     CompletionPopup { id: completionPopup; view: code; file: ed.file }
                     FixPopup { id: fixPopup; view: code; file: ed.file }
                     RenameBox { id: renameBox; view: code; file: ed.file }
-                    ScrollPill { view: code; visible: needed && !mini.visible; anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.right: parent.right; anchors.bottomMargin: 14; width: 14 }
-                    ScrollPill { view: code; horizontal: true; anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.leftMargin: code.width - code.textAreaWidth; anchors.rightMargin: mini.visible ? mini.width + 10 : 16; height: 14 }
+                    ScrollPill { view: code; visible: needed && !mini.visible && ed.preview !== "only"; anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.right: parent.right; anchors.rightMargin: ed.previewWidth; anchors.bottomMargin: 14; width: 14 }
+                    ScrollPill { view: code; horizontal: true; visible: needed && ed.preview !== "only"; anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.leftMargin: code.width - code.textAreaWidth; anchors.rightMargin: ed.previewWidth + (mini.visible ? mini.width + 10 : 16); height: 14 }
                 }
             }
         }

@@ -63,7 +63,7 @@ ApplicationWindow {
     }
     function openAt(path, line, col, length) {
         if (!Workspace.openFile(path, true)) return
-        Qt.callLater(() => { if (activeView) { activeView.selectRange(line, col, length); activeView.forceActiveFocus() } })
+        Qt.callLater(() => { if (activePanel) activePanel.showCode(); if (activeView) { activeView.selectRange(line, col, length); activeView.forceActiveFocus() } })
     }
     function findInFiles() {
         win.sidebarShown = true
@@ -119,6 +119,12 @@ ApplicationWindow {
             if (state === "failed" && !seen) Workspace.setNotice("\"" + title + "\" failed with exit code " + exitCode + ".")
         }
     }
+    function followLink(kind, target, line) {
+        if (kind === "url") Qt.openUrlExternally(target)
+        else if (kind === "file") openFromTerminal(target, line, 0)
+        else if (kind === "folder") Workspace.showInFileManager(target)
+        else Workspace.setNotice("This link leads nowhere: " + target)
+    }
     // A file named in the terminal's output; line and col are 0 when it didn't say.
     function openFromTerminal(path, line, col) {
         if (line > 0) { jumpTo(path, line - 1, Math.max(0, col - 1), 0); return }
@@ -133,7 +139,8 @@ ApplicationWindow {
     property var forwardStack: []
     function here() {
         const f = Workspace.currentFile
-        return f && !f.isUntitled && !f.isDiff && activeView ? { path: f.path, line: activeView.caretLine(), col: activeView.caretColumn() } : null
+        const v = activePanel && activePanel.current ? activePanel.current.editor : null   // though only its preview may show
+        return f && !f.isUntitled && !f.isDiff && !f.isImage && v ? { path: f.path, line: v.caretLine(), col: v.caretColumn() } : null
     }
     function jumpTo(path, line, col, length) {
         const from = here()
@@ -166,6 +173,8 @@ ApplicationWindow {
     function goToProblem(direction) {
         const p = Workspace.lang.nextProblem(Workspace.currentFile, direction)
         if (p.line === undefined) { Workspace.setNotice("No problems in this file."); return }
+        if (activePanel) activePanel.showCode()
+        if (!activeView) return
         activeView.selectRange(p.line, p.col, 0)
         activeView.forceActiveFocus()
     }
@@ -193,6 +202,7 @@ ApplicationWindow {
         Workspace.openCommitDiff(Workspace.repos.repoOf(f.path), b.oid, b.rel, b.orig)
     }
     function nextConflict() {
+        if (activePanel) activePanel.showCode()
         const f = Workspace.currentFile
         const line = f && !f.isDiff && activeView ? f.conflicts.next(activeView.caretLine(), 1) : -1
         if (line < 0) { Workspace.setNotice("No conflicts in this file."); return }
@@ -305,6 +315,8 @@ ApplicationWindow {
         { id: "tasks.run-task", title: "Tasks: Run Task…", keys: ["Ctrl+Shift+B"], where: "all", run: () => pickTask() },
         { id: "tasks.run-last-task-again", title: "Tasks: Run Last Task Again", keys: ["F5"], where: "notShell", run: () => runLastTask() },
         { id: "tasks.edit-tasks", title: "Tasks: Edit Tasks", keys: [], where: "all", run: () => editTasks() },
+        { id: "markdown.preview-side", title: "Markdown: Preview Beside the Text", keys: ["Ctrl+Shift+V"], where: "app", when: () => isMarkdown, run: () => { if (activePanel) activePanel.setPreview("side") } },
+        { id: "markdown.preview-only", title: "Markdown: Show Only the Preview", keys: [], where: "app", when: () => isMarkdown, run: () => { if (activePanel) activePanel.setPreview("only") } },
         { id: "snippets.insert-snippet", title: "Snippets: Insert Snippet…", keys: [], where: "app", run: () => win.afterPalette = pickSnippet },
         { id: "snippets.save-selection", title: "Snippets: Save Selection as Snippet…", keys: [], where: "app", run: () => win.afterPalette = newSnippet },
         { id: "snippets.edit-language", title: "Snippets: Edit Snippets for This Language", keys: [], where: "app", run: () => Workspace.editSnippets(false) },
@@ -393,6 +405,7 @@ ApplicationWindow {
 
     readonly property bool terminalFocused: terminalPanel.terminalFocused
     readonly property bool editorFocused: activeView !== null && activeView.activeFocus
+    readonly property bool isMarkdown: activePanel !== null && activePanel.current !== null && activePanel.current.markdown
     readonly property bool taskOver: Workspace.terminals.current !== null && Workspace.terminals.current.taskOver
     function keysWork(c) {
         if (shortcutsPage.open) return false
@@ -496,7 +509,7 @@ ApplicationWindow {
         id: quickOpen
         commands: win.commands
         onFileChosen: (path) => Workspace.openFile(path, false)
-        onLineChosen: (line, col) => { if (win.activeView) win.activeView.goToPosition(line - 1, col - 1); Qt.callLater(win.focusActive) }
+        onLineChosen: (line, col) => { if (win.activePanel) win.activePanel.showCode(); if (win.activeView) win.activeView.goToPosition(line - 1, col - 1); Qt.callLater(win.focusActive) }
         onMergeChosen: (name) => repo.mergeBranch(name)
         onBranchChosen: (name, create) => { if (create) repo.createBranch(name); else repo.checkout(name) }
         onPlaceChosen: (p) => win.jumpTo(p.path, p.line, p.col, p.severity > 0 ? 0 : p.length)
@@ -573,6 +586,7 @@ ApplicationWindow {
                     }
                     onCloseRequested: (g, i) => win.closeTab(g, i)
                     onSplitRequested: Workspace.splitRight()
+                    onLinkRequested: (kind, target, line) => win.followLink(kind, target, line)
                 }
             }
             // Drag handles between groups

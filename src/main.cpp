@@ -12,6 +12,7 @@
 #include "textsearch.h"
 #include "terminalview.h"
 #include "minimap.h"
+#include "markdownview.h"
 #include "prefs.h"
 #include "keymap.h"
 #include "colorscheme.h"
@@ -33,6 +34,7 @@ int main(int argc, char *argv[])
     qmlRegisterType<FindController>("Editori.Core", 1, 0, "FindController");
     qmlRegisterType<TerminalView>("Editori.Core", 1, 0, "TerminalView");
     qmlRegisterType<MiniMap>("Editori.Core", 1, 0, "MiniMap");
+    qmlRegisterType<MarkdownView>("Editori.Core", 1, 0, "MarkdownView");
     auto *workspace = new Workspace(&app);
     qmlRegisterSingletonInstance("Editori.Core", 1, 0, "Prefs", workspace->prefs());
     qmlRegisterSingletonInstance("Editori.Core", 1, 0, "ColorScheme", workspace->colorScheme());

@@ -199,6 +199,13 @@ Item {
                     ToggleSwitch { checked: Prefs.autoClose; onToggled: Prefs.autoClose = !Prefs.autoClose }
                 }
                 Setting {
+                    icon: Icons.palette
+                    title: "Colour swatches"
+                    subtitle: "A square before each colour in the code. Click it to pick another"
+                    onClicked: Prefs.swatches = !Prefs.swatches
+                    ToggleSwitch { checked: Prefs.swatches; onToggled: Prefs.swatches = !Prefs.swatches }
+                }
+                Setting {
                     icon: Icons.box
                     title: "Suggest snippets"
                     subtitle: "Editori's, your own and the project's, in the completion list"

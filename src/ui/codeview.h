@@ -1,4 +1,5 @@
 #pragma once
+#include "colorliterals.h"
 #include <QQuickPaintedItem>
 #include <QFont>
 #include <QPointer>
@@ -50,6 +51,7 @@ class CodeView : public QQuickPaintedItem {
     Q_PROPERTY(QObject *diagnostics READ diagnostics WRITE setDiagnostics NOTIFY diagnosticsChanged)
     // While a completion list is showing, its navigation keys go to popupKey() instead of the text.
     // Off: keys for commands (undo, comment, move line…) are left to the window, where they can be changed.
+    Q_PROPERTY(bool swatches READ swatches WRITE setSwatches NOTIFY swatchesChanged)   // a square before each colour
     Q_PROPERTY(bool commandKeys MEMBER m_commandKeys)
     Q_PROPERTY(bool popupOpen MEMBER m_popupOpen NOTIFY popupOpenChanged)
     Q_PROPERTY(QObject *conflicts READ conflicts WRITE setConflicts NOTIFY conflictsChanged)
@@ -113,6 +115,12 @@ public:
     Q_INVOKABLE QVariantMap selectedLines() const;
     QObject *diagnostics() const;
     void setDiagnostics(QObject *o);
+    bool swatches() const { return m_swatches; }
+    void setSwatches(bool on);
+    // Writes another colour in the place of one that was clicked, in the same notation. `at` comes from swatchClicked().
+    Q_INVOKABLE bool setColorAt(const QVariantMap &at, const QColor &color);
+    // How a colour would be written there.
+    Q_INVOKABLE QString colorText(const QVariantMap &at, const QColor &color) const;
     // Where a character sits in this item (0-based line and character offset).
     Q_INVOKABLE QRectF rectAt(int line, int col);
     Q_INVOKABLE int caretLine() const { return m_doc ? viewPrimary().pos.line : 0; }
@@ -140,6 +148,8 @@ signals:
     void popupOpenChanged();
     void conflictsChanged();
     void hoveredLineChanged();
+    void swatchesChanged();
+    void swatchClicked(const QVariantMap &at, const QColor &color, const QRectF &rect);
     void changeBarClicked(int line, qreal x, qreal y);   // the coloured bar beside a changed line
     void typed(const QString &text);          // typed by the user, after it was inserted
     void completionRequested();
@@ -167,7 +177,7 @@ protected:
 
 private:
     enum DragMode { DragNone, DragChar, DragWord, DragLine };
-    struct LineLayout { QString text; std::unique_ptr<QTextLayout> layout; };
+    struct LineLayout { QString text; std::unique_ptr<QTextLayout> layout; QVector<ColorLiteral> colors; };
 
     void updateMetrics();
     QVector<TextPos> bracketPair();   // {open, close} around the caret's bracket, or empty
@@ -193,6 +203,7 @@ private:
     void setHoveredLine(int line);
     bool onChangeBar(QPointF pt, int line) const;
     void setLink(TextPos a, int length);
+    qreal swatchSize() const { return qRound(m_lineHeight * 0.52); }
 
     QPointer<Document> m_doc;
     QVector<Cursor> m_saved{Cursor{}};  // this view's cursors while another view owns the doc
@@ -206,6 +217,10 @@ private:
     QPointer<Conflicts> m_conflicts;
     int m_hoveredLine = -1;
     bool m_popupOpen = false;
+    bool m_swatches = false;
+    qreal m_swatchRoom = 0;   // the most any line seen so far needed
+    QRectF swatchRect(int line, const ColorLiteral &c);
+    const ColorLiteral *swatchAt(QPointF pt, int *line);
     bool m_commandKeys = true;
     QTimer m_hoverTimer;
     QPointF m_hoverPt;
