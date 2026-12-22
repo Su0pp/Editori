@@ -1,4 +1,6 @@
 #include <QtTest>
+#include <QAbstractItemModelTester>
+#include <QRandomGenerator>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QSettings>
@@ -9,6 +11,7 @@
 #include "lsptypes.h"
 #include "openfile.h"
 #include "prefs.h"
+#include "problemmodel.h"
 #include "workspace.h"
 
 using namespace Lsp;
@@ -35,6 +38,16 @@ struct Rig {
         lang->setServerForSuffix("fake", {"fakelsp", QStringList{FAKELSP} + args});
         ws.openFolder(dir.path());
         if (!text.isNull()) open("a.fake", text);
+    }
+    // Titles in the fixes menu at a place.
+    QStringList fixes(int l, int c)
+    {
+        QSignalSpy spy(lang, &LanguageService::fixesChanged);
+        lang->fixesAt(f(), l, c);
+        if (!spy.wait(3000)) return {};
+        QStringList out;
+        for (const QVariant &v : lang->fixes()) out << v.toMap().value("title").toString();
+        return out;
     }
     QString path(const QString &n) const { return dir.path() + "/" + n; }
     OpenFile *open(const QString &n, const QByteArray &text) { put(path(n), text); ws.openFile(path(n)); return ws.currentFile(); }
@@ -156,7 +169,8 @@ private slots:
         r.caret(0, 0);
         r.doc()->newline();
         QCOMPARE(r.f()->diagnostics()->severityOnLine(2), 1);   // moved with the text, before the server answers
-        QCOMPARE(r.lang->problems().first().toMap().value("line").toInt(), 2);
+        r.lang->problemModel()->setActive(true);
+        QCOMPARE(r.lang->problemModel()->at(1).value("line").toInt(), 2);
         QCOMPARE(r.lang->nextProblem(r.f(), 1).value("line").toInt(), 2);
         r.caret(2, 5);
         QCOMPARE(r.lang->nextProblem(r.f(), 1).value("line").toInt(), 3);
@@ -525,6 +539,269 @@ private slots:
         dead.ws.saveFormatted(dead.f());
         QCOMPARE(get(dead.path("a.fake")), QByteArray("zy\n"));   // at once
         dead.ws.prefs()->setFormatOnSave(false);
+    }
+    // ---- quick fixes ----
+    void fixesAreOfferedAndApplied() {
+        Rig r("ok\nhere BUG\nTODO x\n");
+        QTRY_COMPARE(r.f()->diagnostics()->items().size(), 2);
+        // Best first; what's disabled or only an editor extension could do isn't offered.
+        QCOMPARE(r.fixes(1, 6), (QStringList{"Make it fine", "Remove it", "Old style", "Shout"}));
+        QCOMPARE(r.lang->fixes().last().toMap().value("kind").toString(), QString("refactor"));
+        QCOMPARE(r.lang->fixLine(), 1);
+        r.lang->applyFix(0);
+        QCOMPARE(r.doc()->text(), QString("ok\nhere fine\nTODO x\n"));
+        QVERIFY(r.lang->fixes().isEmpty());
+        r.doc()->undo();
+        QCOMPARE(r.doc()->text(), QString("ok\nhere BUG\nTODO x\n"));
+        QCOMPARE(r.fixes(0, 0), (QStringList{"Old style", "Shout"}));   // nothing wrong here
+    }
+    void fixesFindTheProblemOnTheLineEvenAfterItMoved() {
+        Rig r("here BUG\n");
+        QTRY_COMPARE(r.f()->diagnostics()->items().size(), 1);
+        r.caret(0, 0);
+        r.doc()->type("so ");
+        QCOMPARE(r.fixes(0, 0).first(), QString("Make it fine"));   // the caret isn't on it, but it's the one meant
+        r.lang->applyFix(0);
+        QCOMPARE(r.doc()->text(), QString("so here fine\n"));
+    }
+    void fixesCanBeWorkedOutLate() {
+        Rig r("TODO x\n");
+        QTRY_COMPARE(r.f()->diagnostics()->items().size(), 1);
+        QCOMPARE(r.fixes(0, 1).first(), QString("Finish it"));
+        r.lang->applyFix(0);
+        QTRY_COMPARE(r.doc()->text(), QString("DONE x\n"));
+    }
+    void lateFixDoesntTouchChangedText() {
+        Rig r("TODO x\n");
+        QTRY_COMPARE(r.f()->diagnostics()->items().size(), 1);
+        QCOMPARE(r.fixes(0, 1).first(), QString("Finish it"));
+        QSignalSpy note(r.lang, &LanguageService::notice);
+        r.lang->applyFix(0);
+        r.caret(0, 0);
+        r.doc()->type("my ");   // while the server works it out
+        QTRY_COMPARE(note.size(), 1);
+        QCOMPARE(r.doc()->text(), QString("my TODO x\n"));
+    }
+    void movingOrTypingClosesTheMenu() {
+        Rig r("here BUG\nmore\n");
+        QTRY_COMPARE(r.f()->diagnostics()->items().size(), 1);
+        QVERIFY(!r.fixes(0, 6).isEmpty());
+        r.caret(1, 0);
+        QVERIFY(r.lang->fixes().isEmpty());
+        QVERIFY(!r.fixes(0, 6).isEmpty());
+        r.doc()->type("x");
+        QVERIFY(r.lang->fixes().isEmpty());
+        QSignalSpy spy(r.lang, &LanguageService::fixesChanged);
+        r.lang->requestFixes(r.f());
+        r.caret(1, 1);   // the answer comes too late
+        QTest::qWait(150);
+        QCOMPARE(spy.size(), 0);
+        QVERIFY(!r.fixes(0, 6).isEmpty());
+        r.open("b.fake", "b\n");
+        QVERIFY(r.lang->fixes().isEmpty());
+    }
+    void commandsMayEditButOnlyWhenAsked() {
+        Rig r("shout this\nROGUE\n");
+        QTRY_COMPARE(r.state(), QString("ready"));
+        QSignalSpy note(r.lang, &LanguageService::notice);
+        auto said = [&](const QString &s) { for (const auto &n : note) if (n.at(0).toString().contains(s)) return true; return false; };
+        QVERIFY(r.ws.saveFile(r.f()));
+        QTRY_VERIFY(said("edit refused"));
+        QCOMPARE(r.doc()->text(), QString("shout this\nROGUE\n"));
+        QCOMPARE(r.fixes(0, 0), (QStringList{"Old style", "Shout"}));
+        r.lang->applyFix(1);
+        QTRY_COMPARE(r.doc()->text(), QString("SHOUT THIS\nROGUE\n"));
+        QTRY_VERIFY(said("edit applied"));
+        QCOMPARE(r.fixes(0, 0).first(), QString("Old style"));
+        r.lang->applyFix(0);
+        QTRY_VERIFY(said("it broke"));
+    }
+    void fixesReachClosedFilesOnlyIfTheServerKnowsThem() {
+        Rig r;
+        put(r.path("other.fake"), "one\n");
+        r.ws.openFolder(r.dir.path());
+        r.open("a.fake", "BOTH BUG\n");
+        QTRY_COMPARE(r.f()->diagnostics()->items().size(), 1);
+        QTest::qWait(100);   // the first look at the folder
+        QCOMPARE(r.fixes(0, 6).first(), QString("Make it fine"));
+        put(r.path("other.fake"), "changed elsewhere\n");
+        QSignalSpy note(r.lang, &LanguageService::notice);
+        r.lang->applyFix(0);
+        QCOMPARE(note.size(), 1);
+        QCOMPARE(r.doc()->text(), QString("BOTH BUG\n"));   // nothing half done
+        QCOMPARE(get(r.path("other.fake")), QByteArray("changed elsewhere\n"));
+        bool looked = false;
+        r.lang->checkFiles([&] { looked = true; });
+        QTRY_VERIFY(looked);
+        QCOMPARE(r.fixes(0, 6).first(), QString("Make it fine"));
+        r.lang->applyFix(0);
+        QCOMPARE(r.doc()->text(), QString("BOTH fine\n"));
+        QCOMPARE(get(r.path("other.fake")), QByteArray("seen changed elsewhere\n"));
+    }
+    void fixForAClosedTabNeverTouchesTheFile() {
+        Rig r;
+        put(r.path("a.fake"), "first\nTODO x\nkeep this line\n");
+        r.ws.openFolder(r.dir.path());
+        r.ws.openFile(r.path("a.fake"));
+        QTRY_COMPARE(r.f()->diagnostics()->items().size(), 1);
+        bool looked = false;
+        r.lang->checkFiles([&] { looked = true; });
+        QTRY_VERIFY(looked);
+        r.caret(0, 0); r.doc()->type("n");
+        r.doc()->newline();
+        QTest::qWait(400);
+        QCOMPARE(r.fixes(2, 1).first(), QString("Finish it"));
+        r.lang->applyFix(0);
+        r.ws.closeTab(0, 0);
+        QTest::qWait(500);
+        QCOMPARE(get(r.path("a.fake")), QByteArray("first\nTODO x\nkeep this line\n"));
+    }
+    void fixReachingIntoAnotherClosedTabIsRefused() {
+        Rig r;
+        put(r.path("other.fake"), "one\n");
+        r.ws.openFolder(r.dir.path());
+        bool looked = false;
+        r.lang->checkFiles([&] { looked = true; });
+        QTRY_VERIFY(looked);
+        r.open("a.fake", "BOTH BUG\n");
+        QTRY_COMPARE(r.f()->diagnostics()->items().size(), 1);
+        r.ws.openFile(r.path("other.fake"));
+        r.doc()->type("unsaved ");
+        r.ws.openFile(r.path("a.fake"));
+        QCOMPARE(r.fixes(0, 6).first(), QString("Make it fine"));
+        r.ws.closeTab(0, 1);   // without saving: the fix was worked out for text that's gone
+        QCOMPARE(r.ws.currentFile()->name(), QString("a.fake"));
+        r.lang->applyFix(0);
+        QCOMPARE(get(r.path("other.fake")), QByteArray("one\n"));
+        QCOMPARE(r.doc()->text(), QString("BOTH BUG\n"));
+    }
+    void fixForAReopenedFileIsRefused() {
+        Rig r;
+        put(r.path("a.fake"), "first\nTODO x\nkeep this line\n");
+        r.ws.openFolder(r.dir.path());
+        r.ws.openFile(r.path("a.fake"));
+        QTRY_COMPARE(r.f()->diagnostics()->items().size(), 1);
+        QCOMPARE(r.fixes(1, 1).first(), QString("Finish it"));
+        r.lang->applyFix(0);
+        r.ws.closeTab(0, 0);
+        put(r.path("a.fake"), "zero\nfirst\nTODO x\nkeep this line\n");
+        r.ws.openFile(r.path("a.fake"));
+        QTest::qWait(500);
+        QCOMPARE(r.doc()->text(), QString("zero\nfirst\nTODO x\nkeep this line\n"));
+    }
+    void fixReachesAFileSavedHere() {
+        Rig r;
+        put(r.path("other.fake"), "one\n");
+        r.ws.openFolder(r.dir.path());
+        bool looked = false;
+        r.lang->checkFiles([&] { looked = true; });
+        QTRY_VERIFY(looked);
+        r.ws.openFile(r.path("other.fake"));
+        QTRY_COMPARE(r.state(), QString("ready"));
+        r.caret(0, 0); r.doc()->type("mine ");
+        QVERIFY(r.ws.saveFile(r.f()));
+        r.ws.closeTab(0, 0);
+        QTest::qWait(1500);
+        r.open("a.fake", "BOTH BUG\n");
+        QTRY_COMPARE(r.f()->diagnostics()->items().size(), 1);
+        QCOMPARE(r.fixes(0, 6).first(), QString("Make it fine"));
+        r.lang->applyFix(0);
+        QCOMPARE(get(r.path("other.fake")), QByteArray("seen mine one\n"));
+    }
+    void fixesInARowReachTheSameClosedFile() {
+        Rig r;
+        put(r.path("other.fake"), "one\n");
+        r.ws.openFolder(r.dir.path());
+        bool looked = false;
+        r.lang->checkFiles([&] { looked = true; });
+        QTRY_VERIFY(looked);
+        r.open("a.fake", "BOTH BUG\nBOTH BUG\n");
+        QTRY_COMPARE(r.f()->diagnostics()->items().size(), 2);
+        r.fixes(0, 6);
+        r.lang->applyFix(0);
+        r.fixes(1, 6);
+        r.lang->applyFix(0);
+        QCOMPARE(get(r.path("other.fake")), QByteArray("seen seen one\n"));
+    }
+    void bulbShowsWhereAProblemCanBeFixed() {
+        Rig r("ok\nhere BUG\nHOPELESS BUG\n");
+        QTRY_COMPARE(r.f()->diagnostics()->items().size(), 2);
+        r.caret(1, 0);
+        QTRY_COMPARE(r.lang->bulbLine(), 1);
+        QCOMPARE(r.lang->bulbFile(), r.f());
+        r.caret(2, 0);
+        QCOMPARE(r.lang->bulbLine(), -1);
+        QTest::qWait(500);
+        QCOMPARE(r.lang->bulbLine(), -1);   // only refactorings there
+        r.caret(1, 0);
+        QTRY_COMPARE(r.lang->bulbLine(), 1);
+        r.lang->fixesAt(r.f(), 1, 6);
+        QTRY_VERIFY(!r.lang->fixes().isEmpty());
+        r.lang->applyFix(0);
+        QTRY_COMPARE(r.lang->bulbLine(), -1);
+    }
+    void wholeFileActions() {
+        Rig r("import x\n");
+        QTRY_COMPARE(r.state(), QString("ready"));
+        r.lang->sourceAction(r.f(), "source.organizeImports");
+        QTRY_COMPARE(r.doc()->text(), QString("sorted\nimport x\n"));
+        r.open("b.fake", "x\n");
+        QSignalSpy note(r.lang, &LanguageService::notice);
+        r.lang->sourceAction(r.f(), "source.organizeImports");
+        QTRY_COMPARE(note.size(), 1);
+    }
+    void reopenedFileKnowsItsProblemsAtOnce() {
+        Rig r("here BUG\n");
+        QTRY_COMPARE(r.f()->diagnostics()->items().size(), 1);
+        r.ws.closeTab(0, 0);
+        r.ws.openFile(r.path("a.fake"));
+        QCOMPARE(r.f()->diagnostics()->items().size(), 1);
+    }
+
+    // ---- the problems list ----
+    static Diagnostic diag(int line, int severity, const QString &m) { Diagnostic d; d.a = d.b = {line, 0}; d.severity = severity; d.message = m; d.source = "cc"; return d; }
+    static QStringList shown(const ProblemModel &m)
+    {
+        QStringList out;
+        for (int i = 0; i < m.rowCount(); ++i) { const auto r = m.at(i); out << (r["file"].toBool() ? r["path"].toString() : r["message"].toString()); }
+        return out;
+    }
+    void problemListGroupsAndFilters() {
+        ProblemModel m;
+        m.setRoot("/p");
+        m.setProblems({{"/p/a", diag(3, 2, "warn")}, {"/p/b", diag(1, 3, "note")}, {"/p/b", diag(9, 1, "bad")}, {"/p/a", diag(1, 4, "hint")}});
+        QCOMPARE(shown(m), (QStringList{"/p/b", "bad", "note", "/p/a", "warn"}));   // errors first, hints left out
+        QCOMPARE(m.shown(), 3);
+        m.setShowInfo(false);
+        QCOMPARE(shown(m), (QStringList{"/p/b", "bad", "/p/a", "warn"}));
+        m.setFilter("WAR cc");
+        QCOMPARE(shown(m), (QStringList{"/p/a", "warn"}));
+        m.setFilter("");
+        m.toggle(1);   // from a problem: folds its file
+        QCOMPARE(shown(m), (QStringList{"/p/b", "/p/a", "warn"}));
+        QCOMPARE(m.shown(), 2);
+        m.setOnlyPath("/p/a");
+        QCOMPARE(shown(m), (QStringList{"/p/a", "warn"}));
+        m.setOnlyPath("");
+        m.setAllExpanded(true);
+        QCOMPARE(m.rowCount(), 4);
+    }
+    void problemListChangesInPlace() {
+        ProblemModel m;
+        QAbstractItemModelTester check(&m, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        QSignalSpy resets(&m, &QAbstractItemModel::modelReset);
+        QRandomGenerator rnd(7);
+        for (int round = 0; round < 300; ++round) {
+            QVector<ProblemModel::Problem> all;
+            for (int i = rnd.bounded(12); i > 0; --i)
+                all.append({QString(QChar('a' + rnd.bounded(4))), diag(rnd.bounded(5), 1 + rnd.bounded(4), QString::number(rnd.bounded(3)))});
+            m.setProblems(all);
+            if (rnd.bounded(4) == 0) m.toggle(rnd.bounded(6));
+            ProblemModel fresh;   // the same thing built from nothing
+            fresh.setProblems(all);
+            if (rnd.bounded(3) == 0) { m.setAllExpanded(true); QCOMPARE(shown(m), shown(fresh)); }
+        }
+        QCOMPARE(resets.size(), 0);
     }
     void serversCanBeTurnedOff() {
         Rig r("BUG\n");

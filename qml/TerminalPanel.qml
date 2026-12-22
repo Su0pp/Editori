@@ -14,6 +14,7 @@ Rectangle {
     readonly property bool terminalFocused: currentView !== null && currentView.activeFocus
     property bool settled: true   // false while the panel animates or is hidden: no pty resizing
     signal hideRequested()
+    signal viewSelected(string view)
 
     function focusTerminal() { if (currentView) currentView.forceActiveFocus() }
     function newTerminal() { Workspace.newTerminal(); Qt.callLater(focusTerminal) }
@@ -43,12 +44,7 @@ Rectangle {
         height: 40
         spacing: 6
 
-        Rectangle {
-            Layout.preferredWidth: 30; Layout.preferredHeight: 30
-            radius: 10
-            color: Theme.tint(Theme.green, 0.14)
-            SvgIcon { anchors.centerIn: parent; width: 16; height: 16; path: Icons.terminal; color: Theme.green }
-        }
+        BottomTabs { current: "terminal"; onSelected: (v) => panel.viewSelected(v) }
         ListView {
             id: tabs
             Layout.fillWidth: true

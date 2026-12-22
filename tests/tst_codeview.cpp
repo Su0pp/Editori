@@ -2,6 +2,7 @@
 #include "diffinfo.h"
 #include <QtTest>
 #include <QQuickWindow>
+#include <QPainter>
 #include <QElapsedTimer>
 #include "codeview.h"
 #include "document.h"
@@ -23,6 +24,36 @@ private slots:
         QCOMPARE(d.text(), QString("ab()"));
         QTest::keyClick(&w, Qt::Key_Z, Qt::ControlModifier);
         QCOMPARE(d.text(), QString(""));
+    }
+    void editedLinesKeepTheirColours() {
+        QQuickWindow w;
+        w.resize(400, 200);
+        Document d; d.setText("int a;\nint b;\nint c;");
+        Highlighter h(&d);
+        h.setDefinitionByName("C++");
+        CodeView v(w.contentItem());
+        v.setSize(QSizeF(400, 200));
+        v.setDocumentObject(&d);
+        v.setHighlighterObject(&h);
+        w.show();
+        v.forceActiveFocus();
+        auto paint = [&] {
+            QImage img(400, 200, QImage::Format_ARGB32_Premultiplied);
+            img.fill(Qt::black);
+            QPainter p(&img);
+            v.paint(&p);
+            return img;
+        };
+        paint();
+        d.setCursor({1, 6});
+        const QImage before = paint();
+        d.type("x");
+        d.backspace();
+        QCOMPARE(paint(), before);
+        QTest::keyClick(&w, Qt::Key_X);
+        paint();
+        QTest::keyClick(&w, Qt::Key_Backspace);
+        QCOMPARE(paint(), before);
     }
     void ctrlSIsLeftForApplication() {
         QQuickWindow w;

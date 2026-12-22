@@ -93,6 +93,7 @@ QVector<Diagnostic> parseDiagnostics(const QJsonArray &a)
         x.source = d[L("source")].toString();
         const QJsonValue c = d[L("code")];
         x.code = c.isString() ? c.toString() : c.isDouble() ? QString::number(c.toInt()) : QString();
+        x.raw = d.toObject();
         out << x;
     }
     return out;

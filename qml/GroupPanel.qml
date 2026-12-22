@@ -161,17 +161,17 @@ Rectangle {
                         findController: findCtl
                         gitGutter: ed.file.gitGutter
                         diagnostics: ed.file.isDiff ? null : ed.file.diagnostics
-                        popupOpen: completionPopup.shown
+                        popupOpen: completionPopup.shown || fixPopup.visible
                         onTyped: (text) => Workspace.lang.typed(ed.file, text)
                         onCompletionRequested: Workspace.lang.triggerCompletion(ed.file)
-                        onPopupKey: (key) => completionPopup.key(key)
+                        onPopupKey: (key) => fixPopup.visible ? fixPopup.key(key) : completionPopup.key(key)
                         onEscapePressed: Workspace.lang.closeSignature()
                         onDefinitionRequested: Workspace.lang.goToDefinition(ed.file)
                         onHoverAt: (line, col, r) => { if (!ed.file.isDiff) hoverCard.begin(line, col, r) }
                         diffInfo: ed.file.isDiff ? ed.file.diffInfo : null
                         onActiveFocusChanged: {
                             if (activeFocus) Workspace.activeGroupIndex = panel.groupIndex
-                            else { Workspace.lang.dismissCompletion(); hoverCard.close() }
+                            else { Workspace.lang.dismissCompletion(); Workspace.lang.closeFixes(); hoverCard.close() }
                         }
                     }
                     MiniMap {
@@ -182,9 +182,27 @@ Rectangle {
                         view: code
                         sliderColor: Theme.outline
                     }
-                    HoverCard { id: hoverCard; view: code; file: ed.file }
+                    Rectangle {   // lightbulb: the problem on this line can be fixed
+                        readonly property bool shown: Workspace.lang.bulbFile === ed.file && code.activeFocus
+                        readonly property rect at: { code.contentY; code.lineHeight; return shown ? code.rectAt(Workspace.lang.bulbLine, 0) : Qt.rect(0, 0, 0, 0) }
+                        visible: shown && at.y > -at.height / 2 && at.y < code.height - at.height / 2
+                        x: 5
+                        y: at.y + (at.height - height) / 2
+                        width: 20; height: 20; radius: 7
+                        color: bulbMouse.containsMouse ? Theme.surfaceHigh : Theme.panel
+                        SvgIcon { anchors.centerIn: parent; width: 14; height: 14; path: Icons.bulb; color: Theme.yellow }
+                        MouseArea { id: bulbMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { code.forceActiveFocus(); Workspace.lang.requestFixes(ed.file) } }
+                        Tip { text: "Quick fix (Ctrl+.)"; shown: bulbMouse.containsMouse }
+                    }
+                    HoverCard {
+                        id: hoverCard
+                        view: code
+                        file: ed.file
+                        onFixRequested: (line, col) => { code.forceActiveFocus(); Workspace.lang.fixesAt(ed.file, line, col) }
+                    }
                     SignaturePopup { view: code; file: ed.file }
                     CompletionPopup { id: completionPopup; view: code; file: ed.file }
+                    FixPopup { id: fixPopup; view: code; file: ed.file }
                     RenameBox { id: renameBox; view: code; file: ed.file }
                     ScrollPill { view: code; visible: needed && !mini.visible; anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.right: parent.right; anchors.bottomMargin: 14; width: 14 }
                     ScrollPill { view: code; horizontal: true; anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.leftMargin: code.width - code.textAreaWidth; anchors.rightMargin: mini.visible ? mini.width + 10 : 16; height: 14 }

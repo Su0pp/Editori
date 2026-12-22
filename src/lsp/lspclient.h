@@ -26,6 +26,9 @@ public:
     void cancel(int id);   // the callback is never called
     void notify(const QString &method, const QJsonValue &params);
 
+    // Answers a server's own request to change files: returns why not, or nothing once done.
+    void setEditHandler(std::function<QString(const QJsonValue &params)> h) { m_onEdit = std::move(h); }
+
     void stop();   // asks the server to exit, then deletes this object; no more signals
 
 signals:
@@ -44,6 +47,7 @@ private:
     int m_expect = -1;       // body length of the message being read
     QByteArray m_errTail;
     QHash<int, Callback> m_pending;
+    std::function<QString(const QJsonValue &)> m_onEdit;
     QJsonObject m_caps;
     QString m_root;
     int m_nextId = 1;

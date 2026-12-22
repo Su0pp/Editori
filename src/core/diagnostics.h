@@ -1,5 +1,6 @@
 #pragma once
 #include <QHash>
+#include <QJsonObject>
 #include <QObject>
 #include <QPointer>
 #include <QVector>
@@ -12,6 +13,7 @@ struct Diagnostic {
     TextPos a, b;
     int severity = Error;
     QString message, source, code;
+    QJsonObject raw;   // as the server sent it, to ask for fixes
 };
 
 // Problems reported for one document. Ranges follow edits until the server reports again.

@@ -11,6 +11,7 @@ Rectangle {
     property rect at
     property int line: -1
     property int col: -1
+    signal fixRequested(int line, int col)
 
     function begin(l, c, r) {
         closing.stop()
@@ -77,6 +78,15 @@ Rectangle {
                         font.family: Theme.uiFont
                         font.pixelSize: 13
                     }
+                }
+                Text {
+                    visible: { Workspace.lang.revision; return root.problems.length > 0 && Workspace.lang.canFix(root.file) }
+                    text: "Quick fix…  Ctrl+."
+                    color: Theme.blue
+                    font.family: Theme.uiFont
+                    font.pixelSize: 12
+                    font.underline: fixMouse.containsMouse
+                    MouseArea { id: fixMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.fixRequested(root.line, root.col) }
                 }
             }
             Rectangle { visible: root.problems.length > 0 && root.markdown !== ""; width: parent.width; height: 1; color: Theme.outline }

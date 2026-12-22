@@ -58,9 +58,15 @@ void LspClient::start(const QString &program, const QStringList &args, const QSt
         {L("definition"), QJsonObject{{L("linkSupport"), true}}},
         {L("references"), QJsonObject{}},
         {L("rename"), QJsonObject{}},
+        {L("codeAction"), QJsonObject{
+            {L("codeActionLiteralSupport"), QJsonObject{{L("codeActionKind"), QJsonObject{{L("valueSet"), QJsonArray{
+                L(""), L("quickfix"), L("refactor"), L("refactor.extract"), L("refactor.inline"), L("refactor.rewrite"),
+                L("source"), L("source.organizeImports"), L("source.fixAll")}}}}}},
+            {L("isPreferredSupport"), true}, {L("disabledSupport"), true}, {L("dataSupport"), true},
+            {L("resolveSupport"), QJsonObject{{L("properties"), QJsonArray{L("edit")}}}}}},
         {L("formatting"), QJsonObject{}},
         {L("rangeFormatting"), QJsonObject{}},
-        {L("publishDiagnostics"), QJsonObject{{L("versionSupport"), true}}},
+        {L("publishDiagnostics"), QJsonObject{{L("versionSupport"), true}, {L("dataSupport"), true}}},
     };
     const QJsonObject params{
         {L("processId"), double(QCoreApplication::applicationPid())},
@@ -72,6 +78,7 @@ void LspClient::start(const QString &program, const QStringList &args, const QSt
             {L("general"), QJsonObject{{L("positionEncodings"), QJsonArray{L("utf-16")}}}},
             {L("window"), QJsonObject{{L("workDoneProgress"), true}}},
             {L("workspace"), QJsonObject{{L("configuration"), true}, {L("workspaceFolders"), true},
+                {L("applyEdit"), true}, {L("executeCommand"), QJsonObject{}},
                 {L("workspaceEdit"), QJsonObject{{L("documentChanges"), true}}}}},
             {L("textDocument"), textDoc}}},
     };
@@ -173,7 +180,10 @@ void LspClient::handle(const QJsonObject &msg)
     } else if (method == L("workspace/workspaceFolders")) {
         result = QJsonArray{QJsonObject{{L("uri"), Lsp::uriFromPath(m_root)}, {L("name"), QFileInfo(m_root).fileName()}}};
     } else if (method == L("workspace/applyEdit")) {
-        result = QJsonObject{{L("applied"), false}};
+        const QString refused = m_onEdit ? m_onEdit(msg.value(L("params"))) : tr("Not supported");
+        QJsonObject r{{L("applied"), refused.isEmpty()}};
+        if (!refused.isEmpty()) r.insert(L("failureReason"), refused);
+        result = r;
     } else if (method != L("client/registerCapability") && method != L("client/unregisterCapability")
                && method != L("window/workDoneProgress/create") && method != L("window/showMessageRequest")) {
         send({{L("id"), id}, {L("error"), QJsonObject{{L("code"), -32601}, {L("message"), L("Method not found")}}}});

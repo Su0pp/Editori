@@ -57,6 +57,14 @@ static QJsonArray occurrences(const QString &uri, const QString &w, const QStrin
         }
     return r;
 }
+static QJsonObject edit(const QString &uri, const QJsonObject &range, const QString &text)
+{
+    return {{"changes", QJsonObject{{uri, QJsonArray{QJsonObject{{"range", range}, {"newText", text}}}}}}};
+}
+static void sendEdit(const QString &uri, const QJsonObject &range, const QString &text)
+{
+    send({{"id", "edit"}, {"method", "workspace/applyEdit"}, {"params", QJsonObject{{"edit", edit(uri, range, text)}}}});
+}
 static void diagnose(const QString &uri, const QJsonValue &version)
 {
     QJsonArray d;
@@ -64,7 +72,7 @@ static void diagnose(const QString &uri, const QJsonValue &version)
     for (int i = 0; i < lines.size(); ++i) {
         if (lines[i].contains("CRASH")) { fprintf(stderr, "fake crash\n"); exit(1); }
         const int e = lines[i].indexOf("BUG"), w = lines[i].indexOf("TODO");
-        if (e >= 0) d.append(QJsonObject{{"range", rng(i, e, e + 3)}, {"severity", 1}, {"message", "found a bug"}, {"source", "fake"}});
+        if (e >= 0) d.append(QJsonObject{{"range", rng(i, e, e + 3)}, {"severity", 1}, {"message", "found a bug"}, {"source", "fake"}, {"code", "B1"}, {"data", QJsonObject{{"fixable", !lines[i].contains("HOPELESS")}}}});
         if (w >= 0) d.append(QJsonObject{{"range", rng(i, w, w + 4)}, {"severity", 2}, {"message", "unfinished"}, {"source", "fake"}});
     }
     send({{"method", "textDocument/publishDiagnostics"}, {"params", QJsonObject{{"uri", uri}, {"version", version}, {"diagnostics", d}}}});
@@ -97,6 +105,7 @@ int main(int argc, char **argv)
             reply(QJsonObject{{"capabilities", QJsonObject{
                 {"textDocumentSync", full ? 1 : 2}, {"hoverProvider", true}, {"definitionProvider", true}, {"referencesProvider", true},
                 {"renameProvider", true}, {"documentFormattingProvider", true},
+                {"codeActionProvider", QJsonObject{{"resolveProvider", true}}}, {"executeCommandProvider", QJsonObject{{"commands", QJsonArray{"fake.shout", "fake.fail"}}}},
                 {"completionProvider", QJsonObject{{"triggerCharacters", QJsonArray{"."}}, {"resolveProvider", true}}},
                 {"signatureHelpProvider", QJsonObject{{"triggerCharacters", QJsonArray{"(", ","}}}}}}});
             send({{"id", "cfg"}, {"method", "workspace/configuration"}, {"params", QJsonObject{{"items", QJsonArray{QJsonObject()}}}}});
@@ -116,6 +125,7 @@ int main(int argc, char **argv)
             diagnose(uri, p["textDocument"]["version"]);
         } else if (method == "textDocument/didSave") {
             send({{"method", "window/showMessage"}, {"params", QJsonObject{{"type", 1}, {"message", "saved"}}}});
+            if (docs[uri].contains("ROGUE")) sendEdit(uri, rng(0, 0, 0), "surprise ");
         } else if (method == "workspace/didChangeWatchedFiles") {
             for (const QJsonValue &c : p["changes"].toArray()) disk.remove(c["uri"].toString());
         } else if (method == "textDocument/didClose") {
@@ -176,6 +186,45 @@ int main(int argc, char **argv)
                 if (n < lines[i].size()) e.append(QJsonObject{{"range", rng(i, n, lines[i].size())}, {"newText", ""}});
             }
             reply(e);
+        } else if (method == "textDocument/codeAction") {
+            QJsonArray r;
+            const QJsonValue only = p["context"]["only"][0];
+            if (only.isString()) {
+                if (docs[uri].contains("import")) r.append(QJsonObject{{"title", "Sort"}, {"kind", only}, {"edit", edit(uri, rng(0, 0, 0), "sorted\n")}});
+                reply(r);
+                continue;
+            }
+            const QJsonValue at = p["range"]["start"];
+            r.append(QJsonObject{{"title", "Shout"}, {"kind", "refactor.rewrite"}, {"command", QJsonObject{{"title", "Shout"}, {"command", "fake.shout"}, {"arguments", QJsonArray{uri, at["line"]}}}}});
+            r.append(QJsonObject{{"title", "Old style"}, {"command", "fake.fail"}});
+            r.append(QJsonObject{{"title", "Client only"}, {"command", "vscode.doThings"}});
+            r.append(QJsonObject{{"title", "Not now"}, {"kind", "quickfix"}, {"disabled", QJsonObject{{"reason", "no"}}}});
+            for (const QJsonValue &d : p["context"]["diagnostics"].toArray()) {
+                if (d["message"] == "found a bug" && d["data"]["fixable"].toBool()) {
+                    r.append(QJsonObject{{"title", "Remove it"}, {"kind", "quickfix"}, {"edit", edit(uri, d["range"].toObject(), "")}});
+                    QJsonObject changes = edit(uri, d["range"].toObject(), "fine").value("changes").toObject();
+                    const QString other = QUrl(uri).toLocalFile().section('/', 0, -2) + "/other.fake";
+                    if (docs[uri].contains("BOTH")) changes[QString::fromLatin1(QUrl::fromLocalFile(other).toEncoded())] = QJsonArray{QJsonObject{{"range", rng(0, 0, 0)}, {"newText", "seen "}}};
+                    r.append(QJsonObject{{"title", "Make it fine"}, {"kind", "quickfix"}, {"isPreferred", true}, {"edit", QJsonObject{{"changes", changes}}}});
+                } else if (d["message"] == "unfinished") {
+                    r.append(QJsonObject{{"title", "Finish it"}, {"kind", "quickfix"}, {"data", QJsonObject{{"uri", uri}, {"range", d["range"]}}}});
+                }
+            }
+            reply(r);
+        } else if (method == "codeAction/resolve") {
+            QJsonObject a = p.toObject();
+            const QJsonValue data = a.value("data");
+            if (data.isObject()) a["edit"] = edit(data["uri"].toString(), data["range"].toObject(), "DONE");
+            reply(a);
+        } else if (method == "workspace/executeCommand") {
+            if (p["command"] == "fake.fail") { send({{"id", id}, {"error", QJsonObject{{"code", -1}, {"message", "it broke"}}}}); continue; }
+            const QString u = p["arguments"][0].toString();
+            const int l = p["arguments"][1].toInt();
+            const QString t = docs[u].split('\n').value(l);
+            sendEdit(u, rng(l, 0, t.size()), t.toUpper());
+            reply(QJsonValue::Null);
+        } else if (method.isEmpty() && id.toString() == "edit") {
+            send({{"method", "window/showMessage"}, {"params", QJsonObject{{"type", 1}, {"message", m["result"]["applied"].toBool() ? "edit applied" : "edit refused"}}}});
         } else if (method == "textDocument/signatureHelp") {
             const int open = text.lastIndexOf('(', col - 1);
             if (open < 0 || text.mid(open, col - open).contains(')')) { reply(QJsonValue::Null); continue; }

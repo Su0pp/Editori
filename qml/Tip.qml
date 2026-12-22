@@ -13,6 +13,7 @@ ToolTip {
     leftPadding: 12; rightPadding: 12; topPadding: 7; bottomPadding: 7
     contentItem: Text {
         text: root.text
+        textFormat: Text.PlainText   // it may be a server's message
         color: Theme.fg
         font.family: Theme.uiFont
         font.pixelSize: 12

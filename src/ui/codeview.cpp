@@ -477,6 +477,7 @@ void CodeView::paint(QPainter *p)
     const int first = qMax(0, int(m_contentY / m_lineHeight));
     const int last = qMin(m_doc->lineCount() - 1, int((m_contentY + height()) / m_lineHeight) + 1);
     if (m_hl && !m_hl->advance(last, 12)) m_hl->want(last);
+    else if (m_plainLayouts) { invalidateLayouts(); m_plainLayouts = false; }   // measured (for the caret) before their colours were known
     const qreal tx = textLeft() - m_contentX;
     const bool focused = hasActiveFocus();
     const auto &cursors = viewCursors();

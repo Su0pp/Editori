@@ -82,8 +82,11 @@ Built in C++ and Qt Quick.
 
 **Language servers**
 - Completion as you type (or Ctrl+Space), with automatic imports where the server supports them, and parameter hints.
-- Errors and warnings underlined as you work, with counts in the status bar and a filterable list of every problem
-  (Ctrl+Shift+M).
+- Errors and warnings underlined as you work, with counts in the status bar.
+- Problems panel next to the terminal (Ctrl+Shift+M): every problem by file, with a text filter and switches for errors,
+  warnings, information and the current file.
+- Quick fixes and refactorings (Ctrl+.) from a menu at the caret, the lightbulb beside the line, the hover card or the
+  problems panel. Organize imports (Shift+Alt+O) and fix all in file, where the server supports them.
 - Hover for types and documentation, go to definition (F12 or Ctrl+click), find all references, and go back (Alt+Left).
 - Rename a symbol across the project (F2) and format a file or selection (Shift+Alt+F).
 - Uses the standard [Language Server Protocol](https://microsoft.github.io/language-server-protocol/). Install the
@@ -274,7 +277,9 @@ Copy or cut with nothing selected takes the whole line, and pasting it inserts a
 | Rename symbol | F2 |
 | Format file or selection | Shift+Alt+F |
 | Next / previous problem | F8 / Shift+F8 |
-| Show all problems | Ctrl+Shift+M |
+| Quick fix or refactor | Ctrl+. |
+| Organize imports | Shift+Alt+O |
+| Show / hide the problems panel | Ctrl+Shift+M |
 
 ### Source control
 
@@ -312,7 +317,7 @@ matcher, find/replace, project search, the terminal and file I/O. `tests/manual/
 ```
 src/core/   text buffer, document (cursors, editing, undo), highlighter, colour scheme, find/replace
 src/app/    workspace, open files, editor groups, file tree, file index, fuzzy matcher, project search, git,
-            language service, system file picker
+            language service and quick fixes, problems list, system file picker
 src/lsp/    language server process, protocol parsing, table of known servers
 src/term/   pty process, libvterm terminal session, terminal tabs
 src/ui/     the CodeView editor and TerminalView surfaces, and the SVG icon item

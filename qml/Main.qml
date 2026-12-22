@@ -17,8 +17,9 @@ ApplicationWindow {
     font.family: Theme.uiFont
 
     property bool sidebarShown: true
-    property bool terminalShown: false
-    property real terminalHeight: 290
+    property bool bottomShown: false
+    property string bottomView: "terminal"   // or "problems"
+    property real bottomHeight: 290
     property real sidebarWidth: 270
     property var groupRatios: [1, 1, 1]
     property bool closeConfirmed: false
@@ -70,13 +71,15 @@ ApplicationWindow {
 
     // Ctrl+` / Ctrl+Ö: open and focus the terminal; again from the terminal hides it.
     function toggleTerminal() {
-        if (terminalShown && terminalPanel.terminalFocused) { terminalShown = false; focusActive(); return }
-        terminalShown = true
+        if (bottomShown && terminalPanel.terminalFocused) { hideBottom(); return }
+        bottomShown = true
+        bottomView = "terminal"
         if (Workspace.terminals.count === 0) Workspace.newTerminal()
         Qt.callLater(terminalPanel.focusTerminal)
     }
     function newTerminal() {
-        terminalShown = true
+        bottomShown = true
+        bottomView = "terminal"
         terminalPanel.newTerminal()
     }
 
@@ -101,11 +104,18 @@ ApplicationWindow {
         if (back) { backStack = stack; forwardStack = other } else { forwardStack = stack; backStack = other }
         openAt(to.path, to.line, to.col, 0)
     }
-    function showProblems() {
-        const list = Workspace.lang.problems()
-        if (list.length === 0) Workspace.setNotice("No problems found.")
-        else quickOpen.openPlaces("Problems", list)
+    function hideBottom() { bottomShown = false; focusActive() }
+    // Ctrl+Shift+M: open and focus the problems; again from there hides them.
+    function toggleProblems() {
+        if (bottomShown && bottomView === "problems" && problemsPanel.hasFocus) hideBottom()
+        else showProblems()
     }
+    function showProblems() {
+        bottomShown = true
+        bottomView = "problems"
+        Qt.callLater(problemsPanel.focusList)
+    }
+    function quickFix() { if (activeView) { activeView.forceActiveFocus(); Workspace.lang.requestFixes(Workspace.currentFile) } }
     function goToProblem(direction) {
         const p = Workspace.lang.nextProblem(Workspace.currentFile, direction)
         if (p.line === undefined) { Workspace.setNotice("No problems in this file."); return }
@@ -143,13 +153,13 @@ ApplicationWindow {
     function saveSession() {
         const views = []
         for (let i = 0; i < groupRepeater.count; ++i) views.push(groupRepeater.itemAt(i) ? groupRepeater.itemAt(i).viewStates() : [])
-        Workspace.saveSession(views, { sidebarShown: sidebarShown, sidebarWidth: sidebarWidth, terminalHeight: terminalHeight, ratios: groupRatios })
+        Workspace.saveSession(views, { sidebarShown: sidebarShown, sidebarWidth: sidebarWidth, terminalHeight: bottomHeight, ratios: groupRatios })
     }
     function applySessionUi() {
         const ui = Workspace.sessionUi()
         if (ui.sidebarShown !== undefined) sidebarShown = ui.sidebarShown
         if (ui.sidebarWidth > 0) sidebarWidth = Math.max(180, Math.min(520, ui.sidebarWidth))
-        if (ui.terminalHeight > 0) terminalHeight = ui.terminalHeight
+        if (ui.terminalHeight > 0) bottomHeight = ui.terminalHeight
         if (ui.ratios && ui.ratios.length === 3 && ui.ratios.every(r => r > 0)) groupRatios = [ui.ratios[0], ui.ratios[1], ui.ratios[2]]
     }
     function openFolder(url) { saveSession(); Workspace.switchFolder(url.toString()) }
@@ -236,8 +246,11 @@ ApplicationWindow {
         { title: "Go Forward", keys: "Alt+→", run: () => navigate(false) },
         { title: "Rename Symbol", keys: "F2", run: () => { if (activePanel) activePanel.renameSymbol() } },
         { title: "Format Document or Selection", keys: "Shift+Alt+F", run: () => Workspace.lang.format(Workspace.currentFile) },
+        { title: "Quick Fix…", keys: "Ctrl+.", run: () => win.afterPalette = quickFix },
+        { title: "Organize Imports", keys: "Shift+Alt+O", run: () => Workspace.lang.sourceAction(Workspace.currentFile, "source.organizeImports") },
+        { title: "Fix All in File", keys: "", run: () => Workspace.lang.sourceAction(Workspace.currentFile, "source.fixAll") },
         { title: "Suggest Completions", keys: "Ctrl+Space", run: () => { if (activeView) { activeView.forceActiveFocus(); Workspace.lang.triggerCompletion(Workspace.currentFile) } } },
-        { title: "Problems: Show All", keys: "Ctrl+Shift+M", run: () => showProblems() },
+        { title: "View: Show Problems", keys: "Ctrl+Shift+M", run: () => win.afterPalette = showProblems },
         { title: "Problems: Go to Next", keys: "F8", run: () => goToProblem(1) },
         { title: "Problems: Go to Previous", keys: "Shift+F8", run: () => goToProblem(-1) },
         { title: "Language Server: Restart", keys: "", run: () => Workspace.lang.restart(Workspace.currentFile) },
@@ -272,7 +285,9 @@ ApplicationWindow {
     Shortcut { enabled: !settings.open; sequence: "Alt+Right"; onActivated: navigate(false) }
     Shortcut { enabled: !settings.open; sequence: "F2"; onActivated: if (activePanel) activePanel.renameSymbol() }
     Shortcut { enabled: !settings.open; sequence: "Shift+Alt+F"; onActivated: Workspace.lang.format(Workspace.currentFile) }
-    Shortcut { enabled: !settings.open; sequence: "Ctrl+Shift+M"; onActivated: showProblems() }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+Shift+M"; onActivated: toggleProblems() }
+    Shortcut { enabled: !settings.open; sequence: "Ctrl+."; onActivated: problemsPanel.hasFocus ? problemsPanel.fixCurrent() : quickFix() }
+    Shortcut { enabled: !settings.open; sequence: "Shift+Alt+O"; onActivated: Workspace.lang.sourceAction(Workspace.currentFile, "source.organizeImports") }
     Shortcut { enabled: !settings.open; sequence: "F8"; onActivated: goToProblem(1) }
     Shortcut { enabled: !settings.open; sequence: "Shift+F8"; onActivated: goToProblem(-1) }
     Shortcut { enabled: !settings.open; sequence: "Ctrl+Shift+G"; onActivated: showGit() }
@@ -397,7 +412,7 @@ ApplicationWindow {
             onOpenDiff: (path, staged) => Workspace.openDiff(path, staged)
             onBranchPickerRequested: quickOpen.openBranches()
             onOpenFolderRequested: win.pickFolder()
-            onOpenTerminalAt: (dir) => { win.terminalShown = true; Workspace.terminals.newTerminal(dir); Qt.callLater(terminalPanel.focusTerminal) }
+            onOpenTerminalAt: (dir) => { win.bottomShown = true; win.bottomView = "terminal"; Workspace.terminals.newTerminal(dir); Qt.callLater(terminalPanel.focusTerminal) }
         }
         MouseArea {
             id: resizeHandle
@@ -416,8 +431,8 @@ ApplicationWindow {
 
         Item {
             id: editorArea
-            anchors { left: sidebar.right; right: parent.right; top: parent.top; bottom: terminalPanel.top
-                      leftMargin: win.sidebarShown ? Theme.gap : 0; bottomMargin: win.terminalShown ? Theme.gap : 0 }
+            anchors { left: sidebar.right; right: parent.right; top: parent.top; bottom: bottomPanel.top
+                      leftMargin: win.sidebarShown ? Theme.gap : 0; bottomMargin: win.bottomShown ? Theme.gap : 0 }
             readonly property real totalRatio: {
                 let t = 0
                 for (let i = 0; i < Workspace.groupCount; ++i) t += win.groupRatios[i]
@@ -472,31 +487,50 @@ ApplicationWindow {
             }
         }
 
-        TerminalPanel {
-            id: terminalPanel
+        Item {
+            id: bottomPanel
             anchors { left: editorArea.left; right: parent.right; bottom: statusBar.top; bottomMargin: 6 }
-            height: win.terminalShown ? Math.min(win.terminalHeight, parent.height - 160) : 0
+            height: win.bottomShown ? Math.min(win.bottomHeight, parent.height - 160) : 0
             visible: height > 1
-            Behavior on height { enabled: !terminalHandle.pressed; NumberAnimation { id: terminalAnim; duration: Theme.durMed; easing.type: Easing.OutCubic } }
-            settled: win.terminalShown && !terminalAnim.running
-            onHideRequested: { win.terminalShown = false; win.focusActive() }
-            Connections {
-                target: Workspace.terminals
-                function onCountChanged() { if (Workspace.terminals.count === 0 && win.terminalShown) { win.terminalShown = false; win.focusActive() } }
+            Behavior on height { enabled: !bottomHandle.pressed; NumberAnimation { id: bottomAnim; duration: Theme.durMed; easing.type: Easing.OutCubic } }
+            function select(view) {
+                if (view === "problems") win.showProblems()
+                else { win.bottomView = view; if (Workspace.terminals.count === 0) Workspace.newTerminal(); Qt.callLater(terminalPanel.focusTerminal) }
+            }
+            TerminalPanel {
+                id: terminalPanel
+                anchors.fill: parent
+                visible: win.bottomView === "terminal"
+                settled: win.bottomShown && !bottomAnim.running
+                onHideRequested: win.hideBottom()
+                onViewSelected: (v) => bottomPanel.select(v)
+                Connections {
+                    target: Workspace.terminals
+                    function onCountChanged() { if (Workspace.terminals.count === 0 && win.bottomShown && win.bottomView === "terminal") win.hideBottom() }
+                }
+            }
+            ProblemsPanel {
+                id: problemsPanel
+                anchors.fill: parent
+                visible: win.bottomView === "problems"
+                onHideRequested: win.hideBottom()
+                onViewSelected: (v) => bottomPanel.select(v)
+                onOpenRequested: (path, line, col) => win.jumpTo(path, line, col, 0)
+                onFixRequested: (path, line, col) => { win.jumpTo(path, line, col, 0); Qt.callLater(win.quickFix) }
             }
         }
         MouseArea {
-            id: terminalHandle
-            visible: win.terminalShown
-            anchors { left: terminalPanel.left; right: terminalPanel.right; bottom: terminalPanel.top }
+            id: bottomHandle
+            visible: win.bottomShown
+            anchors { left: bottomPanel.left; right: bottomPanel.right; bottom: bottomPanel.top }
             height: Theme.gap
             cursorShape: Qt.SplitVCursor
             property real startY
             property real startH
-            onPressed: (m) => { startY = mapToItem(null, 0, m.y).y; startH = win.terminalHeight }
+            onPressed: (m) => { startY = mapToItem(null, 0, m.y).y; startH = win.bottomHeight }
             onPositionChanged: (m) => {
                 if (!pressed) return
-                win.terminalHeight = Math.max(120, Math.min(win.height - 220, startH - (mapToItem(null, 0, m.y).y - startY)))
+                win.bottomHeight = Math.max(120, Math.min(win.height - 220, startH - (mapToItem(null, 0, m.y).y - startY)))
             }
         }
 

@@ -5,6 +5,7 @@
 #include "fileindex.h"
 #include "lspclient.h"
 #include "openfile.h"
+#include "problemmodel.h"
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -27,7 +28,7 @@ static QString canonical(const QString &path)
 }
 
 LanguageService::LanguageService(std::function<QVector<OpenFile *>()> openFiles, QObject *parent)
-    : QObject(parent), m_openFiles(std::move(openFiles)), m_completion(new CompletionModel(this))
+    : QObject(parent), m_openFiles(std::move(openFiles)), m_completion(new CompletionModel(this)), m_problems(new ProblemModel(this))
 {
     m_flushTimer.setSingleShot(true);
     m_flushTimer.setInterval(200);
@@ -44,8 +45,13 @@ LanguageService::LanguageService(std::function<QVector<OpenFile *>()> openFiles,
                 m_errors += d.severity == Diagnostic::Error;
                 m_warnings += d.severity == Diagnostic::Warning;
             }
+        refreshProblemModel();
         emit problemsChanged();
     });
+    connect(m_problems, &ProblemModel::activeChanged, this, &LanguageService::refreshProblemModel);
+    m_bulbTimer.setSingleShot(true);
+    m_bulbTimer.setInterval(300);
+    connect(&m_bulbTimer, &QTimer::timeout, this, &LanguageService::lookForBulb);
     m_signatureTimer.setSingleShot(true);
     m_signatureTimer.setInterval(60);
     connect(&m_signatureTimer, &QTimer::timeout, this, [this] { if (m_signatureFile) requestSignature(m_signatureFile); });
@@ -76,6 +82,10 @@ void LanguageService::setRoot(const QString &path)
     m_realPaths.clear();
     dismissCompletion();
     closeSignature();
+    closeFixes();
+    setBulb(nullptr, -1);
+    m_commands.clear();
+    m_problems->setRoot(path);
     for (Server &s : m_servers) if (s.client) s.client->stop();
     m_servers.clear();
     m_diags.clear();
@@ -130,11 +140,13 @@ void LanguageService::attach(OpenFile *f)
     }
     if (d.server.isEmpty()) d.missing = specs.first().name;
     m_docs.insert(f, d);
+    if (m_diagOwner.value(d.path) == d.server) f->diagnostics()->set(m_diags.value(d.path));   // known from when it was closed
 
-    connect(f->doc(), &Document::contentsChanged, this, [this] { m_flushTimer.start(); });
+    connect(f->doc(), &Document::contentsChanged, this, [this, f] { m_flushTimer.start(); if (m_fixes.file == f) closeFixes(); });
     connect(f->doc(), &Document::cursorsChanged, this, [this, f] { onCaret(f); });
     connect(f, &OpenFile::saved, this, [this, f] {
         flush(f);
+        noteWritten(f->path());
         if (LspClient *c = clientFor(f)) c->notify(L("textDocument/didSave"), QJsonObject{{L("textDocument"), docId(f)}});
     });
     if (!d.server.isEmpty()) {
@@ -153,6 +165,8 @@ void LanguageService::detach(OpenFile *f)
     f->diagnostics()->set({});
     if (m_completion->file() == f || m_activeFile == f) dismissCompletion();
     if (m_signatureFile == f) closeSignature();
+    if (m_fixes.file == f || m_activeFile == f) closeFixes();
+    if (m_bulbFile == f) setBulb(nullptr, -1);
     m_docs.remove(f);
     bumpStatus();
 }
@@ -174,6 +188,7 @@ void LanguageService::startServer(const QString &key)
     });
     connect(c, &LspClient::notification, this, [this, key](const QString &m, const QJsonValue &p) { onNotification(key, m, p); });
     connect(c, &LspClient::exited, this, [this, key](const QString &why) { serverExited(key, why); });
+    c->setEditHandler([this, key](const QJsonValue &p) { return serverEdit(key, p); });
     c->start(s.spec.command.first(), s.spec.command.mid(1), m_root);
     bumpStatus();
 }
@@ -191,6 +206,8 @@ void LanguageService::serverExited(const QString &key, const QString &reason)
     dropDiagnosticsOf(key);
     if (m_completion->file() && m_docs.value(m_completion->file()).server == key) m_completion->close();
     if (m_signatureFile && m_docs.value(m_signatureFile).server == key) closeSignature();
+    if (m_fixes.basis.server == key) closeFixes();
+    m_commands.remove(key);
     // A server that never came up won't by trying again; one that crashed may.
     if (wasReady && s.up.isValid() && s.up.elapsed() > kHealthyMs) s.crashes = 0;
     if (wasReady && ++s.crashes <= kMaxCrashes) {
@@ -223,6 +240,8 @@ void LanguageService::restart(QObject *obj)
     if (s.client) s.client->stop();
     s.client = nullptr;
     s.crashes = 0;
+    closeFixes();
+    m_commands.remove(key);
     for (auto it = m_docs.begin(); it != m_docs.end(); ++it)
         if (it->server == key) { it->open = false; it->sent.clear(); }
     dropDiagnosticsOf(key);
@@ -297,7 +316,7 @@ void LanguageService::openDoc(OpenFile *f)
     if (size > kMaxChars) return;
     d.sent = f->doc()->buffer().lines();
     d.open = true;
-    ++d.version;
+    d.version = ++m_lastVersion;
     c->notify(L("textDocument/didOpen"), QJsonObject{{L("textDocument"), QJsonObject{
         {L("uri"), Lsp::uriFromPath(d.path)}, {L("languageId"), d.languageId}, {L("version"), d.version},
         {L("text"), d.sent.join(QLatin1Char('\n'))}}}});
@@ -323,7 +342,7 @@ void LanguageService::flush(OpenFile *f)
     const QJsonArray changes = Lsp::contentChanges(d.sent, now, kind == 2);
     if (changes.isEmpty()) return;
     d.sent = now;
-    ++d.version;
+    d.version = ++m_lastVersion;
     c->notify(L("textDocument/didChange"), QJsonObject{
         {L("textDocument"), QJsonObject{{L("uri"), Lsp::uriFromPath(d.path)}, {L("version"), d.version}}},
         {L("contentChanges"), changes}});
@@ -349,6 +368,11 @@ LspClient *LanguageService::clientOrNotice(OpenFile *f, const char *capability, 
 void LanguageService::onCaret(OpenFile *f)
 {
     if (m_accepting) return;
+    if (m_fixes.file == f && f->doc()->primary().pos != m_fixes.at) closeFixes();
+    if (f == m_activeFile) {
+        if (m_bulbFile == f && f->doc()->primary().pos.line != m_bulbLine) setBulb(nullptr, -1);
+        m_bulbTimer.start();
+    }
     if (m_completion->isActive() && m_completion->file() == f) {
         if (f->doc()->cursors().size() > 1) m_completion->close();
         else {
@@ -407,12 +431,16 @@ void LanguageService::setActiveFile(OpenFile *f)
     m_activeFile = f;
     if (m_completion->file() != f || !m_completion->isActive()) dismissCompletion();
     if (m_signatureFile && m_signatureFile != f) closeSignature();
+    closeFixes();
+    setBulb(nullptr, -1);
+    m_bulbTimer.start();
 }
 
 void LanguageService::requestCompletion(OpenFile *f, int triggerKind, const QString &ch)
 {
     LspClient *c = clientFor(f);
     if (!c) return;
+    closeFixes();
     flush(f);
     if (m_completionClient) m_completionClient->cancel(m_completionId);
     QJsonObject params = caretParams(f);
@@ -641,71 +669,18 @@ void LanguageService::rename(QObject *obj, const QString &newName)
         const auto files = m_docs.keys();
         for (OpenFile *o : files) flush(o);
         if (m_docs[file].version != version) { emit notice(tr("Not renamed: the file changed meanwhile.")); return; }
-        QHash<QString, int> versions;   // what the answer will be based on
-        for (const Doc &d : std::as_const(m_docs)) if (d.open && d.server == server) versions.insert(d.path, d.version);
-        c->request(L("textDocument/rename"), params, [this, gen, versions, server, oldName](const QJsonValue &r, const QString &err) {
+        const Basis basis = basisFor(server);
+        c->request(L("textDocument/rename"), params, [this, gen, basis, oldName](const QJsonValue &r, const QString &err) {
         if (gen != m_generation) return;
         if (!err.isEmpty()) { emit notice(tr("Couldn't rename: %1").arg(err)); return; }
         bool ok = true;
         const auto edits = Lsp::parseWorkspaceEdit(r, &ok);
         if (!ok) { emit notice(tr("Couldn't rename: the server asked for a change Editori doesn't support.")); return; }
         if (edits.isEmpty()) { emit notice(tr("There's nothing to rename here.")); return; }
-        applyWorkspaceEdit(edits, versions, server, oldName);
+        const QString why = applyWorkspaceEdit(edits, basis, oldName);
+        if (!why.isEmpty()) emit notice(tr("Not renamed: %1").arg(why));
         });
     });
-}
-
-void LanguageService::applyWorkspaceEdit(const QVector<Lsp::FileEdits> &files, const QHash<QString, int> &versions,
-                                         const QString &server, const QString &oldName)
-{
-    struct Target { OpenFile *file; std::unique_ptr<OpenFile> owned; QVector<Lsp::Edit> edits; };
-    std::vector<Target> targets;
-    // Check everything before changing anything, so a rename is never left half done.
-    for (const Lsp::FileEdits &fe : files) {
-        const QString path = localPath(fe.path);
-        Target t{openFileFor(path), nullptr, fe.edits};
-        bool tracked = false;   // the server has been following this very text
-        if (t.file) {
-            flush(t.file);
-            const Doc d = m_docs.value(t.file);
-            tracked = d.open && d.server == server && versions.contains(d.path);
-            if (tracked && versions.value(d.path) != d.version) {
-                emit notice(tr("Not renamed: %1 changed while the server was working.").arg(t.file->name()));
-                return;
-            }
-        } else {
-            if (!canonical(path).startsWith(m_realRoot + QLatin1Char('/'))) {
-                emit notice(tr("Not renamed: it would change %1, which is outside this folder.").arg(path));
-                return;
-            }
-            t.owned = std::make_unique<OpenFile>();
-            QString error;
-            if (!t.owned->load(path, &error)) { emit notice(tr("Not renamed: %1").arg(error)); return; }
-            t.file = t.owned.get();
-        }
-        if (!tracked && !Lsp::replacesOnly(t.file->doc()->buffer(), t.edits, oldName)) {
-            emit notice(tr("Not renamed: the server's copy of %1 seems out of date. Open that file and try again.").arg(t.file->name()));
-            return;
-        }
-        if (!Lsp::normalizeEdits(t.file->doc()->buffer(), t.edits)) {
-            emit notice(tr("Not renamed: the server sent overlapping changes for %1.").arg(t.file->name()));
-            return;
-        }
-        targets.push_back(std::move(t));
-    }
-    int open = 0;
-    QStringList failed, written;
-    for (Target &t : targets) {
-        Lsp::applyEdits(t.file->doc(), t.edits);
-        if (!t.owned) { ++open; continue; }
-        QString error;
-        if (!t.file->save(&error)) failed << t.file->name();
-        else written << t.file->path();
-    }
-    if (!written.isEmpty()) checkFiles({}, written);
-    if (!failed.isEmpty()) emit notice(tr("Renamed, but these files couldn't be saved: %1").arg(failed.join(L(", "))));
-    else if (targets.size() > 1)
-        emit notice(open ? tr("Renamed in %1 files. The open ones aren't saved yet.").arg(targets.size()) : tr("Renamed in %1 files.").arg(targets.size()));
 }
 
 void LanguageService::format(QObject *obj)
@@ -847,6 +822,17 @@ void LanguageService::startScan()
     });
 }
 
+void LanguageService::noteWritten(const QString &path)
+{
+    const QString rel = QDir(m_root).relativeFilePath(path);
+    const bool known = m_stamps.contains(rel);
+    if (m_haveStamps && !rel.startsWith(L("../"))) {
+        const QFileInfo fi(path);
+        m_stamps.insert(rel, {fi.lastModified().toMSecsSinceEpoch(), fi.size()});
+    }
+    sendFileEvents({{path, known ? 2 : 1}});
+}
+
 void LanguageService::sendFileEvents(const QVector<QPair<QString, int>> &events)
 {
     if (events.isEmpty()) return;
@@ -860,32 +846,26 @@ void LanguageService::setDiagnostics(const QString &server, const QString &path,
 {
     if (items.isEmpty()) { m_diags.remove(path); m_diagOwner.remove(path); }
     else { m_diags.insert(path, items); m_diagOwner.insert(path, server); }
-    if (OpenFile *f = openFileFor(path)) f->diagnostics()->set(items);
+    if (OpenFile *f = openFileFor(path)) {
+        f->diagnostics()->set(items);
+        if (f == m_activeFile) m_bulbTimer.start();
+    }
     m_problemTimer.start();
 }
 
-QVariantList LanguageService::problems() const
+void LanguageService::refreshProblemModel()
 {
-    struct P { QString path; Diagnostic d; };
-    QVector<P> all;
+    if (!m_problems->isActive()) return;
+    QVector<ProblemModel::Problem> all;
     for (auto it = m_diags.cbegin(); it != m_diags.cend(); ++it) {
         OpenFile *f = openFileFor(it.key());   // open files' ranges have followed the edits
         const QVector<Diagnostic> items = f ? f->diagnostics()->items() : it.value();
         for (const Diagnostic &d : items) all.append({it.key(), d});
     }
-    std::stable_sort(all.begin(), all.end(), [](const P &x, const P &y) {
-        if (x.d.severity != y.d.severity) return x.d.severity < y.d.severity;
-        return x.path != y.path ? x.path < y.path : x.d.a < y.d.a;
-    });
-    QVariantList out;
-    for (const P &p : std::as_const(all)) {
-        if (out.size() >= 1000) break;
-        out << QVariantMap{{L("path"), p.path}, {L("line"), p.d.a.line}, {L("col"), p.d.a.col},
-                           {L("length"), p.d.a.line == p.d.b.line ? p.d.b.col - p.d.a.col : 0},
-                           {L("text"), p.d.message.section(QLatin1Char('\n'), 0, 0)}, {L("severity"), p.d.severity}};
-    }
-    return out;
+    m_problems->setProblems(all);
 }
+
+QObject *LanguageService::problemModelObject() const { return m_problems; }
 
 QVariantMap LanguageService::nextProblem(QObject *obj, int direction) const
 {
