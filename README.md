@@ -15,12 +15,14 @@ Built in C++ and Qt Quick.
 
 </div>
 
-![Editori with the file tree, a QML file and the minimap](docs/screenshots/editor.png)
+![Editori with the file tree, a QML file, the minimap and the terminal](docs/screenshots/editor.png)
 
 | | |
 |---|---|
-| ![Source control view](docs/screenshots/git.png) | ![The same window with colours taken from the wallpaper](docs/screenshots/wallpaper-colours.png) |
-| Source control | Colours from the wallpaper |
+| ![Source control view with a file's changes](docs/screenshots/git.png) | ![A README beside its Markdown preview](docs/screenshots/markdown-preview.png) |
+| Source control | Markdown preview |
+| ![Problems panel listing a file's warnings](docs/screenshots/problems.png) | ![The same window with colours taken from the wallpaper](docs/screenshots/wallpaper-colours.png) |
+| Problems panel | Colours from the wallpaper |
 
 ## Features
 

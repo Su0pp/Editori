@@ -114,7 +114,7 @@ void MarkdownView::later()
 }
 
 qreal MarkdownView::pageWidth() const { return qMax<qreal>(120, qMin(width() - 2 * kMargin, kPageWidth)); }
-QPointF MarkdownView::origin() const { return {qRound((width() - pageWidth()) / 2), kMargin - 8 - m_y}; }
+QPointF MarkdownView::origin() const { return {qreal(qRound((width() - pageWidth()) / 2)), kMargin - 8 - m_y}; }
 qreal MarkdownView::contentHeight() const { return m_doc ? m_doc->size().height() + 2 * kMargin : 0; }
 
 void MarkdownView::refreshNow()

@@ -131,13 +131,13 @@ QVector<ColorLiteral> find(const QString &line, const QString &language)
                 // Not in url(images/gold.png) or "tan.png"
                 const QString before = line.mid(v.capturedStart(1), m.capturedStart() - v.capturedStart(1));
                 if (before.lastIndexOf(QLatin1String("url(")) > before.lastIndexOf(QLatin1Char(')')) || before.count(QLatin1Char('"')) % 2 || before.count(QLatin1Char('\'')) % 2) continue;
-                if (m.captured(1) != QLatin1String("transparent") && QColor::isValidColor(m.captured(1))) add(m, 1, ColorLiteral::Name, QColor(m.captured(1)));
+                if (m.captured(1) != QLatin1String("transparent") && QColor::isValidColorName(m.captured(1))) add(m, 1, ColorLiteral::Name, QColor(m.captured(1)));
             }
         }
     } else if (language == QLatin1String("QML") && line.contains(QLatin1String("olor"))) {
         static const QRegularExpression name(QStringLiteral("[cC]olor\\w*\\s*:.*?\"([a-z]{3,20})\""));
         const auto m = name.match(line);
-        if (m.hasMatch() && m.captured(1) != QLatin1String("transparent") && QColor::isValidColor(m.captured(1))) add(m, 1, ColorLiteral::Name, QColor(m.captured(1)));
+        if (m.hasMatch() && m.captured(1) != QLatin1String("transparent") && QColor::isValidColorName(m.captured(1))) add(m, 1, ColorLiteral::Name, QColor(m.captured(1)));
     }
     std::sort(out.begin(), out.end(), [](const ColorLiteral &a, const ColorLiteral &b) { return a.start < b.start; });
     // One inside another ("rgb(#…)") counts once.
