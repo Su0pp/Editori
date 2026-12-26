@@ -62,7 +62,7 @@ void Highlighter::resetAll()
     m_states = QVector<State>(n);
     m_startStates = QVector<State>(n);
     m_dirty = QVector<bool>(n, true);
-    m_formats = QVector<QVector<QTextLayout::FormatRange>>(n);
+    m_spans = QVector<QVector<Span>>(n);
     m_valid = 0;
 }
 
@@ -71,11 +71,11 @@ void Highlighter::onLinesReplaced(int from, int removed, int inserted)
     m_states.remove(from, removed);
     m_startStates.remove(from, removed);
     m_dirty.remove(from, removed);
-    m_formats.remove(from, removed);
+    m_spans.remove(from, removed);
     m_states.insert(from, inserted, State());
     m_startStates.insert(from, inserted, State());
     m_dirty.insert(from, inserted, true);
-    m_formats.insert(from, inserted, {});
+    m_spans.insert(from, inserted, {});
     m_valid = qMin(m_valid, from);
 }
 
@@ -84,13 +84,14 @@ void Highlighter::step()
     const int i = m_valid;
     const State prev = i == 0 ? State() : m_states.at(i - 1);
     if (!m_dirty.at(i) && m_startStates.at(i) == prev) { ++m_valid; return; }
-    QVector<QTextLayout::FormatRange> fr;
-    m_current = &fr;
+    m_current.clear();   // keeps its room for the next line
+    m_collecting = true;
     const QString &text = m_doc->line(i);
-    const State end = highlightLine(QStringView(text).left(kMaxHighlightChars), prev);
-    m_current = nullptr;
+    State end = highlightLine(QStringView(text).left(kMaxHighlightChars), prev);
+    m_collecting = false;
+    if (end == prev) end = prev;   // most lines: one state in memory for all of them
     ++m_counter;
-    m_formats[i] = fr;
+    m_spans[i] = QVector<Span>(m_current.cbegin(), m_current.cend());   // no larger than needed
     m_startStates[i] = prev;
     m_states[i] = end;
     m_dirty[i] = false;
@@ -123,23 +124,39 @@ void Highlighter::want(int line)
     m_slice.start();
 }
 
-const QVector<QTextLayout::FormatRange> &Highlighter::formats(int line)
+const QVector<Highlighter::Span> &Highlighter::spans(int line)
 {
-    static const QVector<QTextLayout::FormatRange> empty;
-    if (line < 0 || line >= m_formats.size()) return empty;
+    static const QVector<Span> empty;
+    if (line < 0 || line >= m_spans.size()) return empty;
     ensure(line);
-    return m_formats.at(line);
+    return m_spans.at(line);
+}
+
+QVector<QTextLayout::FormatRange> Highlighter::formats(int line)
+{
+    const QVector<Span> &from = spans(line);
+    QVector<QTextLayout::FormatRange> out;
+    out.reserve(from.size());
+    for (const Span &s : from) {
+        QTextLayout::FormatRange r;
+        r.start = s.start;
+        r.length = s.length;
+        r.format = TokyoTheme::format(TokyoTheme::Role(s.role));
+        out.append(r);
+    }
+    return out;
 }
 
 void Highlighter::applyFormat(int offset, int length, const Format &format)
 {
-    if (!m_current || length <= 0) return;
+    if (!m_collecting || length <= 0) return;
     const TokyoTheme::Role role = TokyoTheme::roleFor(format.textStyle());
     if (role == TokyoTheme::Normal) return;
-    QTextLayout::FormatRange r;
-    r.start = offset;
-    r.length = length;
-    r.format = TokyoTheme::format(role);
-    m_current->append(r);
+    static_assert(kMaxHighlightChars <= 0xffff);
+    if (!m_current.isEmpty()) {   // one run where the colour doesn't change
+        Span &last = m_current.last();
+        if (last.role == role && last.start + last.length == offset) { last.length = quint16(last.length + length); return; }
+    }
+    m_current.append({quint16(offset), quint16(length), quint8(role)});
 }
 #include "moc_highlighter.cpp"

@@ -34,7 +34,7 @@ static QStringList monoFamilies()
     return out;
 }
 
-TerminalView::TerminalView(QQuickItem *parent) : QQuickPaintedItem(parent)
+TerminalView::TerminalView(QQuickItem *parent) : PaintedItem(parent)
 {
     setFlag(ItemAcceptsInputMethod, true);
     setAcceptedMouseButtons(Qt::LeftButton | Qt::MiddleButton | Qt::RightButton);
@@ -52,7 +52,11 @@ TerminalView::TerminalView(QQuickItem *parent) : QQuickPaintedItem(parent)
     m_linkTimer.setInterval(150);
     connect(&m_linkTimer, &QTimer::timeout, this, [this] { updateLink(QGuiApplication::keyboardModifiers()); });
     m_blink.setInterval(560);
-    connect(&m_blink, &QTimer::timeout, this, [this] { m_cursorOn = !m_cursorOn; update(); });
+    connect(&m_blink, &QTimer::timeout, this, [this] { m_cursorOn = !m_cursorOn;
+        if (!m_session) return;
+        const qreal y = kPad + (m_session->cursor().y() + m_scroll) * m_lh;   // only its row
+        PaintedItem::update(QRectF(0, y - 2, width(), m_lh + 4).toAlignedRect());
+    });
 }
 
 QObject *TerminalView::sessionObject() const { return m_session; }
@@ -124,7 +128,7 @@ void TerminalView::fitSession()
 
 void TerminalView::geometryChange(const QRectF &n, const QRectF &o)
 {
-    QQuickPaintedItem::geometryChange(n, o);
+    PaintedItem::geometryChange(n, o);
     fitSession();
 }
 
@@ -453,18 +457,18 @@ QVariant TerminalView::inputMethodQuery(Qt::InputMethodQuery q) const
         return QRectF(kPad + c.x() * m_cw, kPad + c.y() * m_lh, m_cw, m_lh);
     }
     case Qt::ImHints: return int(Qt::ImhNoPredictiveText | Qt::ImhNoAutoUppercase);
-    default: return QQuickPaintedItem::inputMethodQuery(q);
+    default: return PaintedItem::inputMethodQuery(q);
     }
 }
 
-void TerminalView::focusInEvent(QFocusEvent *e) { QQuickPaintedItem::focusInEvent(e); m_cursorOn = true; m_blink.start(); update(); }
-void TerminalView::focusOutEvent(QFocusEvent *e) { QQuickPaintedItem::focusOutEvent(e); m_blink.stop(); update(); }
+void TerminalView::focusInEvent(QFocusEvent *e) { PaintedItem::focusInEvent(e); m_cursorOn = true; m_blink.start(); update(); }
+void TerminalView::focusOutEvent(QFocusEvent *e) { PaintedItem::focusOutEvent(e); m_blink.stop(); update(); }
 
 void TerminalView::keyReleaseEvent(QKeyEvent *e)
 {
     if (e->key() == Qt::Key_Control) updateLink(e->modifiers() & ~Qt::ControlModifier);
     else if (e->key() == Qt::Key_Shift) updateLink(e->modifiers() & ~Qt::ShiftModifier);
-    QQuickPaintedItem::keyReleaseEvent(e);
+    PaintedItem::keyReleaseEvent(e);
 }
 
 // ---------- links ----------
@@ -693,12 +697,8 @@ void TerminalView::mousePressEvent(QMouseEvent *e)
     update();
 }
 
-void TerminalView::mouseDoubleClickEvent(QMouseEvent *e)
-{
-    // The first click has opened the link already.
-    if (e->button() == Qt::LeftButton && (e->modifiers() & Qt::ControlModifier) && linksActive(e->modifiers()) && linkAt(e->position()).valid) return;
-    mousePressEvent(e);
-}
+// Qt sends this after the press of a second click, which has been counted already.
+void TerminalView::mouseDoubleClickEvent(QMouseEvent *e) { e->accept(); }
 
 void TerminalView::mouseMoveEvent(QMouseEvent *e)
 {

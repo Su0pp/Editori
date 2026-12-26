@@ -2,7 +2,7 @@
 #include <QElapsedTimer>
 #include <QFont>
 #include <QPointer>
-#include <QQuickPaintedItem>
+#include "painteditem.h"
 #include <QTimer>
 
 #include "termlinks.h"
@@ -10,7 +10,7 @@
 class TerminalSession;
 
 // Paints a TerminalSession's cell grid and turns keyboard/mouse input into terminal input.
-class TerminalView : public QQuickPaintedItem {
+class TerminalView : public PaintedItem {
     Q_OBJECT
     Q_PROPERTY(QObject *session READ sessionObject WRITE setSessionObject NOTIFY sessionChanged)
     Q_PROPERTY(qreal baseFontSize READ baseFontSize WRITE setBaseFontSize)

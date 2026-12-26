@@ -18,6 +18,8 @@
 #include <QKeyEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QQuickWindow>
+#include <QSGRectangleNode>
 #include <QStyleHints>
 #include <QTextLayout>
 #include <QtMath>
@@ -35,7 +37,7 @@ static QString pickMonospaceFamily()
     return QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
 }
 
-CodeView::CodeView(QQuickItem *parent) : QQuickPaintedItem(parent)
+CodeView::CodeView(QQuickItem *parent) : PaintedItem(parent)
 {
     setFlag(ItemAcceptsInputMethod, true);
     setFlag(ItemIsFocusScope, false);
@@ -53,8 +55,9 @@ CodeView::CodeView(QQuickItem *parent) : QQuickPaintedItem(parent)
     m_font.setHintingPreference(QFont::PreferNoHinting);
     updateMetrics();
 
+    m_carets = new CaretLayer(this);
     m_blink.setInterval(530);
-    connect(&m_blink, &QTimer::timeout, this, [this] { m_caretVisible = !m_caretVisible; update(); });
+    connect(&m_blink, &QTimer::timeout, this, [this] { m_caretVisible = !m_caretVisible; m_carets->update(); });
     m_smooth.setInterval(8);  // smooth-scroll tick; each tick closes 35% of the gap
     connect(&m_smooth, &QTimer::timeout, this, &CodeView::onSmoothTick);
     m_autoScroll.setInterval(30);
@@ -355,7 +358,7 @@ void CodeView::updateMetrics()
 
 void CodeView::geometryChange(const QRectF &n, const QRectF &o)
 {
-    QQuickPaintedItem::geometryChange(n, o);
+    PaintedItem::geometryChange(n, o);
     updateMetrics();
     setContentY(m_contentY);
 }
@@ -441,8 +444,6 @@ QTextLayout *CodeView::layoutFor(int line)
         m_plainLayouts = true;   // coloured once the highlighter gets here
     } else if (m_hl) {
         QVector<QTextLayout::FormatRange> fr = m_hl->formats(line);
-        for (auto &r : fr)   // the highlighter's cache may predate the current colours
-            r.format.setForeground(TokyoTheme::color(TokyoTheme::Role(r.format.intProperty(TokyoTheme::RoleProperty))));
         if (text.size() == m_doc->line(line).size()) layout->setFormats(fr);
         else {
             QVector<QTextLayout::FormatRange> clipped;
@@ -788,15 +789,6 @@ void CodeView::paint(QPainter *p)
         p->drawLine(QPointF(tx + xForPos(m_link), y), QPointF(tx + xForPos({m_link.line, m_link.col + m_linkLength}), y));
     }
 
-    // Carets.
-    if (focused && m_caretVisible) {
-        for (const Cursor &c : cursors) {
-            if (c.pos.line < first || c.pos.line > last) continue;
-            const qreal x = tx + xForPos(c.pos);
-            const qreal y = c.pos.line * m_lineHeight - m_contentY;
-            roundedRect(p, QRectF(x - 1, y + 3, 2.2, m_lineHeight - 6), 1.1, m_caretColor);
-        }
-    }
     p->restore();
 
     // Git change markers in the gutter.
@@ -846,6 +838,47 @@ void CodeView::paint(QPainter *p)
     }
 }
 
+QVector<QRectF> CodeView::caretRects()
+{
+    QVector<QRectF> out;
+    if (!m_doc || !m_caretVisible || !hasActiveFocus()) return out;
+    const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1;
+    const QRectF area(textLeft() - 4, 0, width() - textLeft() + 4, height());
+    const QVector<Cursor> cursors = viewCursors();
+    for (const Cursor &c : cursors) {
+        const qreal y = c.pos.line * m_lineHeight - m_contentY;
+        if (c.pos.line >= m_doc->lineCount() || y + m_lineHeight < 0 || y > height()) continue;
+        const qreal x = qRound((textLeft() - m_contentX + xForPos(c.pos) - 1) * dpr) / dpr;
+        const QRectF r = QRectF(x, y + 3, 2, m_lineHeight - 6).intersected(area);
+        if (!r.isEmpty()) out << r;
+    }
+    return out;
+}
+
+CaretLayer::CaretLayer(CodeView *view) : QQuickItem(view), m_view(view) { setFlag(ItemHasContents); }
+
+QSGNode *CaretLayer::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
+{
+    delete old;
+    const QVector<QRectF> rects = m_view->caretRects();
+    if (rects.isEmpty()) return nullptr;
+    auto *all = new QSGNode;
+    for (const QRectF &r : rects) {
+        QSGRectangleNode *n = window()->createRectangleNode();
+        n->setRect(r);
+        n->setColor(m_view->caretColor());
+        n->setFlag(QSGNode::OwnedByParent);
+        all->appendChildNode(n);
+    }
+    return all;
+}
+
+void CodeView::itemChange(ItemChange change, const ItemChangeData &data)
+{
+    PaintedItem::itemChange(change, data);
+    if (change == ItemVisibleHasChanged && !isVisible()) invalidateLayouts();
+}
+
 QVector<TextPos> CodeView::bracketPair()
 {
     if (!m_doc || m_diff || cursorCount() != 1 || viewPrimary().hasSelection()) return {};
@@ -890,7 +923,7 @@ void CodeView::restartBlink()
 
 void CodeView::focusInEvent(QFocusEvent *e)
 {
-    QQuickPaintedItem::focusInEvent(e);
+    PaintedItem::focusInEvent(e);
     claimCursors();
     emitCursorInfo();
     restartBlink();
@@ -899,7 +932,7 @@ void CodeView::focusInEvent(QFocusEvent *e)
 
 void CodeView::focusOutEvent(QFocusEvent *e)
 {
-    QQuickPaintedItem::focusOutEvent(e);
+    PaintedItem::focusOutEvent(e);
     m_blink.stop();
     update();
 }
@@ -1186,7 +1219,7 @@ QVariant CodeView::inputMethodQuery(Qt::InputMethodQuery q) const
     }
     case Qt::ImFont: return m_font;
     case Qt::ImHints: return int(Qt::ImhMultiLine | Qt::ImhNoPredictiveText);
-    default: return QQuickPaintedItem::inputMethodQuery(q);
+    default: return PaintedItem::inputMethodQuery(q);
     }
 }
 
@@ -1271,11 +1304,8 @@ void CodeView::mousePressEvent(QMouseEvent *e)
     e->accept();
 }
 
-void CodeView::mouseDoubleClickEvent(QMouseEvent *e)
-{
-    if (e->modifiers() & Qt::ControlModifier && !(e->modifiers() & Qt::AltModifier)) { e->accept(); return; }   // the first click already jumped
-    mousePressEvent(e);  // click counting is handled in mousePressEvent
-}
+// Qt sends this after the press of a second click, which has been counted already.
+void CodeView::mouseDoubleClickEvent(QMouseEvent *e) { e->accept(); }
 
 // ---------- hover ----------
 
@@ -1298,7 +1328,7 @@ void CodeView::setLink(TextPos a, int length)
 
 void CodeView::hoverMoveEvent(QHoverEvent *e)
 {
-    QQuickPaintedItem::hoverMoveEvent(e);
+    PaintedItem::hoverMoveEvent(e);
     const QPointF pt = e->position();
     if (pt == m_hoverPt) return;
     m_hoverPt = pt;
@@ -1323,7 +1353,7 @@ void CodeView::hoverMoveEvent(QHoverEvent *e)
 
 void CodeView::hoverLeaveEvent(QHoverEvent *e)
 {
-    QQuickPaintedItem::hoverLeaveEvent(e);
+    PaintedItem::hoverLeaveEvent(e);
     m_hoverPt = QPointF(-1, -1);
     setHoveredLine(-1);
     endHover();
@@ -1333,7 +1363,7 @@ void CodeView::hoverLeaveEvent(QHoverEvent *e)
 void CodeView::keyReleaseEvent(QKeyEvent *e)
 {
     if (e->key() == Qt::Key_Control) setLink({}, 0);
-    QQuickPaintedItem::keyReleaseEvent(e);
+    PaintedItem::keyReleaseEvent(e);
 }
 
 void CodeView::extendDrag(QPointF pt)

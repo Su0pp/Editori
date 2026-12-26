@@ -17,6 +17,8 @@ Rectangle {
     }
     signal closeRequested(int groupIndex, int index)
     signal splitRequested()
+    signal commandRequested(string id)       // from the start page
+    signal folderChosen(string path)
     signal linkRequested(string kind, string target, int line)   // from a Markdown preview
     readonly property var current: { editors.count; return group && group.currentIndex >= 0 ? editors.itemAt(group.currentIndex) : null }
     ConfirmDialog { id: partConfirm }
@@ -304,41 +306,10 @@ Rectangle {
         Item { Layout.preferredHeight: 8 }
     }
 
-    // Empty state (only the first group can be empty: splitting needs an open file)
-    Column {
-        visible: !panel.group || panel.group.count === 0
-        anchors.centerIn: parent
-        spacing: 18
-        Rectangle {
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: 88; height: 88
-            radius: 30
-            color: Theme.tint(Theme.magenta, 0.12)
-            SvgIcon { anchors.centerIn: parent; width: 40; height: 40; path: Icons.code; color: Theme.magenta }
-        }
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: Workspace.rootPath !== "" ? "Pick a file, or press Ctrl+P" : "Open a folder to start"
-            color: Theme.fg
-            font.family: Theme.uiFont
-            font.pixelSize: 18
-            font.weight: Font.DemiBold
-        }
-        Grid {
-            anchors.horizontalCenter: parent.horizontalCenter
-            columns: 2
-            columnSpacing: 18
-            rowSpacing: 8
-            Repeater {
-                model: [["Go to file", "go-to-file"], ["Command palette", "command-palette"], ["New file", "file.new-file"],
-                        ["Open folder", "file.open-folder"], ["Split editor", "view.split-editor-right"], ["Toggle sidebar", "view.toggle-sidebar"]]
-                delegate: Row {
-                    required property var modelData
-                    spacing: 10
-                    Text { width: 130; text: modelData[0]; color: Theme.muted; font.family: Theme.uiFont; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter }
-                    StatusChip { visible: text !== ""; text: (KeyMap.labels[modelData[1]] || "").split(" / ")[0]; textColor: Theme.fgDim }
-                }
-            }
-        }
+    // Only the first group can be empty: splitting needs an open file.
+    Loader {
+        anchors.fill: parent
+        active: !panel.group || panel.group.count === 0
+        sourceComponent: StartPage { onRun: (id) => panel.commandRequested(id); onFolderChosen: (path) => panel.folderChosen(path) }
     }
 }

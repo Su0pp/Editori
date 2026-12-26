@@ -56,7 +56,7 @@ QByteArray ownPartsOnly(const QString &path)
 }
 }
 
-MarkdownView::MarkdownView(QQuickItem *parent) : QQuickPaintedItem(parent)
+MarkdownView::MarkdownView(QQuickItem *parent) : PaintedItem(parent)
 {
     setAcceptedMouseButtons(Qt::LeftButton);
     setAcceptHoverEvents(true);
@@ -512,7 +512,7 @@ bool MarkdownView::showHeading(const QString &name)
 
 void MarkdownView::geometryChange(const QRectF &n, const QRectF &o)
 {
-    QQuickPaintedItem::geometryChange(n, o);
+    PaintedItem::geometryChange(n, o);
     if (!m_doc || n.size() == o.size()) return;
     if (n.width() == o.width()) { setContentY(m_y); return; }
     const qreal line = topLine();

@@ -4,12 +4,14 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
-#include <QDirIterator>
+#include <QFile>
 #include <QFileInfo>
 #include <QPointer>
 #include <QProcess>
 #include <QThreadPool>
 #include <algorithm>
+#include <dirent.h>
+#include <sys/stat.h>
 
 FileIndex::FileIndex(QObject *parent) : QObject(parent) {}
 
@@ -44,19 +46,33 @@ QStringList FileIndex::scan(const QString &root)
         }
     }
     // Manual walk, skipping heavy/generated folders.
-    QStringList stack{root};
-    const QDir rootDir(root);
+    // Straight from the system, which mostly says what an entry is without looking at each one.
+    QList<QByteArray> stack{QByteArray()};   // relative to root, with a slash at the end
+    const QByteArray top = QFile::encodeName(root) + '/';
     while (!stack.isEmpty() && out.size() < kMaxFiles) {
-        const QString dir = stack.takeLast();
-        const QFileInfoList entries = QDir(dir).entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name);
-        for (const QFileInfo &fi : entries) {
-            if (fi.isDir()) {
-                if (!ignoredDir(fi.fileName()) && !fi.isSymLink()) stack << fi.absoluteFilePath();
-            } else {
-                out << rootDir.relativeFilePath(fi.absoluteFilePath());
+        const QByteArray dir = stack.takeLast();
+        DIR *d = ::opendir((top + dir).constData());
+        if (!d) continue;
+        while (const dirent *e = ::readdir(d)) {
+            const QByteArray name(e->d_name);
+            if (name == "." || name == "..") continue;
+            bool isDir = e->d_type == DT_DIR, isFile = e->d_type == DT_REG;
+            if (e->d_type == DT_LNK || e->d_type == DT_UNKNOWN) {
+                struct stat st;
+                const QByteArray path = top + dir + name;
+                if (::stat(path.constData(), &st) != 0) continue;
+                isFile = S_ISREG(st.st_mode);
+                struct stat own;   // folders behind links aren't followed: they may lead back here
+                isDir = S_ISDIR(st.st_mode) && ::lstat(path.constData(), &own) == 0 && !S_ISLNK(own.st_mode);
+            }
+            if (isDir) {
+                if (!ignoredDir(QFile::decodeName(name))) stack << dir + name + '/';
+            } else if (isFile) {
+                out << QFile::decodeName(dir + name);
                 if (out.size() >= kMaxFiles) break;
             }
         }
+        ::closedir(d);
     }
     std::sort(out.begin(), out.end());
     return out;

@@ -28,7 +28,10 @@ public:
     QString lineCommentMarker() const;
     QPair<QString, QString> blockCommentMarkers() const;
 
-    const QVector<QTextLayout::FormatRange> &formats(int line);
+    // A run of characters with the same TokyoTheme::Role. Small, as a file has millions of them.
+    struct Span { quint16 start; quint16 length; quint8 role; };
+    const QVector<Span> &spans(int line);
+    QVector<QTextLayout::FormatRange> formats(int line);   // the same, ready for a QTextLayout
     // For painting: getting far into a big file means highlighting everything before it, so
     // that is done in slices. advance() works for at most `ms` and says whether `line` is
     // ready; want() continues in the background and progressed() reports.
@@ -54,11 +57,12 @@ private:
     QVector<KSyntaxHighlighting::State> m_states;       // state at end of line i
     QVector<KSyntaxHighlighting::State> m_startStates;  // state line i was highlighted from
     QVector<bool> m_dirty;                              // text changed since last highlight
-    QVector<QVector<QTextLayout::FormatRange>> m_formats;
+    QVector<QVector<Span>> m_spans;
     int m_valid = 0;        // lines [0, m_valid) are known up to date
     int m_counter = 0;
     int m_wanted = -1;
     QTimer m_slice;
     QElapsedTimer m_reported;
-    QVector<QTextLayout::FormatRange> *m_current = nullptr;
+    QVector<Span> m_current;   // of the line being highlighted
+    bool m_collecting = false;
 };

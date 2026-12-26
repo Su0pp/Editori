@@ -1,6 +1,6 @@
 #pragma once
 #include "colorliterals.h"
-#include <QQuickPaintedItem>
+#include "painteditem.h"
 #include <QFont>
 #include <QPointer>
 #include <QTimer>
@@ -19,7 +19,19 @@ class QTextLayout;
 
 // Custom code editor surface: paints only visible lines, handles VS Code-style
 // keyboard and mouse input on top of a Document.
-class CodeView : public QQuickPaintedItem {
+class CodeView;
+
+// The carets, apart from the text: they blink, and the text shouldn't be painted again for that.
+class CaretLayer : public QQuickItem {
+public:
+    explicit CaretLayer(CodeView *view);
+protected:
+    QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *) override;
+private:
+    CodeView *m_view;
+};
+
+class CodeView : public PaintedItem {
     Q_OBJECT
     Q_PROPERTY(QObject *document READ documentObject WRITE setDocumentObject NOTIFY documentChanged)
     Q_PROPERTY(QObject *highlighter READ highlighterObject WRITE setHighlighterObject NOTIFY highlighterChanged)
@@ -123,6 +135,8 @@ public:
     Q_INVOKABLE QString colorText(const QVariantMap &at, const QColor &color) const;
     // Where a character sits in this item (0-based line and character offset).
     Q_INVOKABLE QRectF rectAt(int line, int col);
+    QVector<QRectF> caretRects();   // the ones showing right now
+    QColor caretColor() const { return m_caretColor; }
     Q_INVOKABLE int caretLine() const { return m_doc ? viewPrimary().pos.line : 0; }
     Q_INVOKABLE int caretColumn() const { return m_doc ? viewPrimary().pos.col : 0; }
     // Problems under a character: [{message, source, severity}], worst first.
@@ -174,6 +188,7 @@ protected:
     void focusInEvent(QFocusEvent *e) override;
     void focusOutEvent(QFocusEvent *e) override;
     void geometryChange(const QRectF &n, const QRectF &o) override;
+    void itemChange(ItemChange change, const ItemChangeData &data) override;
 
 private:
     enum DragMode { DragNone, DragChar, DragWord, DragLine };
@@ -187,6 +202,8 @@ private:
     qreal xForPos(TextPos p);
     TextPos posAt(QPointF pt);
     void restartBlink();
+    void update() { PaintedItem::update(); if (m_carets) m_carets->update(); }
+    friend class CaretLayer;
     void scrollToTarget(qreal y, bool smooth);
     void onSmoothTick();
     void onAutoScroll();
@@ -247,6 +264,7 @@ private:
     std::unordered_map<int, LineLayout> m_layouts;
 
     bool m_caretVisible = true;
+    CaretLayer *m_carets = nullptr;
     QTimer m_blink;
     QTimer m_smooth;
     QTimer m_autoScroll;

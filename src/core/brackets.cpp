@@ -4,12 +4,12 @@
 #include "tokyotheme.h"
 
 // For each character of a line: is it inside a string, character literal or comment?
-static QVector<bool> quotedChars(const QVector<QTextLayout::FormatRange> &ranges, int length)
+static QVector<bool> quotedChars(const QVector<Highlighter::Span> &ranges, int length)
 {
     using namespace TokyoTheme;
     QVector<bool> out(length, false);
     for (const auto &r : ranges) {
-        switch (Role(r.format.intProperty(RoleProperty))) {
+        switch (Role(r.role)) {
         case String: case SpecialString: case Char: case SpecialChar: case Comment: case Documentation: case CommentVar:
             for (int i = r.start; i < qMin(length, r.start + r.length); ++i) out[i] = true;
             break;
@@ -29,7 +29,7 @@ static BracketPair from(Document *doc, Highlighter *hl, TextPos at)
     if (oi < 0 && ci < 0) return {};
     const bool forward = oi >= 0;
     const QChar partner = forward ? closes.at(oi) : opens.at(ci);
-    auto formats = [hl](int l) { return hl ? hl->formats(l) : QVector<QTextLayout::FormatRange>(); };
+    auto formats = [hl](int l) { return hl ? hl->spans(l) : QVector<Highlighter::Span>(); };
     if (hl && !hl->ready(at.line)) { BracketPair w; w.waitingFor = at.line; return w; }
     const bool inQuote = quotedChars(formats(at.line), int(line.size())).value(at.col);
     int depth = 0, budget = kMaxBracketChars;

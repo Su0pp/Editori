@@ -20,6 +20,7 @@
 #include "conflicts.h"
 #include "prefs.h"
 #include "filepicker.h"
+#include "gitclone.h"
 #include "colorscheme.h"
 #include "shellstate.h"
 #include "languageservice.h"
@@ -47,14 +48,22 @@
 #include <QUrl>
 #include <memory>
 #include <filesystem>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 Workspace::Workspace(QObject *parent)
-    : QObject(parent), m_picker(new FilePicker(this)), m_prefs(new Prefs(this)), m_colors(new ColorScheme(this)), m_tree(new FileTreeModel(this)), m_index(new FileIndex(this)),
+    : QObject(parent), m_picker(new FilePicker(this)), m_cloner(new GitClone(this)), m_prefs(new Prefs(this)), m_colors(new ColorScheme(this)), m_tree(new FileTreeModel(this)), m_index(new FileIndex(this)),
       m_search(new ProjectSearch(this)), m_terminals(new TerminalList(this)), m_repos(new GitRepos(this)),
       m_blame(new GitBlame(this)), m_gitLog(new GitLog(this)),
       m_lang(new LanguageService([this] { return m_files; }, this)),
       m_groupModel(new GroupListModel(&m_groups, this))
 {
+#ifdef __GLIBC__
+    m_trim.setSingleShot(true);
+    m_trim.setInterval(3000);
+    connect(&m_trim, &QTimer::timeout, this, [] { ::malloc_trim(0); });
+#endif
     connect(m_colors, &ColorScheme::colorsChanged, this, [this] {
         const QVariantMap c = m_colors->colors();
         TokyoTheme::setColors(c);
@@ -147,6 +156,7 @@ QObject *Workspace::repos() const { return m_repos; }
 QObject *Workspace::blame() const { return m_blame; }
 QObject *Workspace::gitLog() const { return m_gitLog; }
 QObject *Workspace::lang() const { return m_lang; }
+QObject *Workspace::cloner() const { return m_cloner; }
 QObject *Workspace::picker() const { return m_picker; }
 
 void Workspace::updateGutter(OpenFile *f)
@@ -700,7 +710,38 @@ void Workspace::clearNotice() { setNotice(QString()); }
 
 // ---------- folder ----------
 
-void Workspace::openFolder(const QString &pathOrUrl)
+// The folders on record, last opened first. Older versions kept none, but every folder's session names it.
+QStringList Workspace::storedFolders()
+{
+    QSettings s;
+    if (s.contains(QStringLiteral("recentFolders"))) return s.value(QStringLiteral("recentFolders")).toStringList();
+    QStringList out;
+    const QFileInfoList sessions = QDir(ShellState::root() + QStringLiteral("/editori/sessions")).entryInfoList({QStringLiteral("*.json")}, QDir::Files, QDir::Time);
+    for (const QFileInfo &fi : sessions.mid(0, 20)) {
+        QFile f(fi.filePath());
+        if (!f.open(QIODevice::ReadOnly)) continue;
+        const QString folder = QJsonDocument::fromJson(f.readAll()).object().value(QStringLiteral("folder")).toString();
+        if (!folder.isEmpty() && !out.contains(folder)) out << folder;
+    }
+    return out;
+}
+
+QVariantList Workspace::recentFolders() const
+{
+    QVariantList out;
+    for (const QString &path : storedFolders()) {
+        if (path == rootPath() || !QFileInfo(path).isDir()) continue;   // one that's away for now may come back
+        const QFileInfo fi(path);
+        const QString home = QDir::homePath();
+        QString where = fi.path();
+        if (where == home || where.startsWith(home + QLatin1Char('/'))) where = QLatin1Char('~') + where.mid(home.size());
+        out << QVariantMap{{QStringLiteral("path"), path}, {QStringLiteral("name"), fi.fileName().isEmpty() ? path : fi.fileName()}, {QStringLiteral("where"), where}};
+        if (out.size() == 6) break;
+    }
+    return out;
+}
+
+void Workspace::openFolder(const QString &pathOrUrl, bool remember)
 {
     const QString path = toLocalPath(pathOrUrl);
     if (!QFileInfo(path).isDir()) { setNotice(tr("Couldn't open folder %1").arg(path)); return; }
@@ -710,7 +751,15 @@ void Workspace::openFolder(const QString &pathOrUrl)
         takeSessionLock();
         m_sessionLoaded = false;
     }
-    QSettings().setValue(QStringLiteral("lastFolder"), path);
+    QSettings settings;
+    settings.setValue(QStringLiteral("lastFolder"), path);
+    if (remember) {
+        QStringList folders = storedFolders();   // as stored now: another window may have added some
+        folders.removeAll(path);
+        folders.prepend(path);
+        settings.setValue(QStringLiteral("recentFolders"), folders.mid(0, 20));
+    }
+    emit recentFoldersChanged();
 }
 
 // With a folder open in two windows, the second doesn't touch the first one's tabs and unsaved work.
@@ -749,7 +798,7 @@ void Workspace::openFromCommandLine(const QString &arg)
     const QFileInfo fi(path);
     if (fi.isDir()) { openFolder(path); return; }
     if (rootPath().isEmpty() || !path.startsWith(rootPath() + QLatin1Char('/')))
-        openFolder(fi.absolutePath());
+        openFolder(fi.absolutePath(), false);
     m_sessionActive = false;
     m_lockedOut = false;
     m_sessionLock.reset();
@@ -1222,6 +1271,9 @@ void Workspace::release(OpenFile *f)
     m_kept.remove(f);
     m_lang->detach(f);
     f->deleteLater();
+#ifdef __GLIBC__
+    m_trim.start();   // a closed file leaves many small pieces, which malloc would keep
+#endif
 }
 
 void Workspace::adopt(OpenFile *f)

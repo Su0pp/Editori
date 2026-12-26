@@ -44,6 +44,8 @@ Built in C++ and Qt Quick.
 **Workspace**
 - Open a folder as a project, with a file tree sidebar: create, rename, move by dragging, and delete to the Trash.
   Open tabs follow a renamed file, unsaved edits included.
+- With nothing open, a start page offers a new file, opening a file or folder, cloning a git repository, and the six
+  folders you opened last.
 - Shows pictures in a tab, with zoom and pan.
 - Uses your desktop's own [file picker](#file-picker).
 - Tabs, including VS Code-style *preview* tabs (single-click to peek, edit or double-click to keep), drag to reorder.
@@ -126,6 +128,8 @@ Built in C++ and Qt Quick.
 - Status colours and letters in the file tree, and the branch with ahead/behind counts in the status bar.
 - Switch or create branches from the branch picker, and pull or push with one click. Editori uses your installed
   `git`, so your config, hooks and credential helpers apply.
+- Clone a repository from its address, or just `owner/name` for one on GitHub, and open it when it's done. Private ones work if
+  git already has your SSH key or login.
 
 **Language servers**
 - Completion as you type (or Ctrl+Space), with automatic imports where the server supports them, and parameter hints.

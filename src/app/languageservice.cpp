@@ -443,8 +443,8 @@ static QVector<CompletionModel::Item> snippetItems(Snippets *snippets, OpenFile 
     const bool first = before.trimmed().isEmpty();
     if (!asked) {
         f->hl()->advance(at.line, 4);
-        for (const QTextLayout::FormatRange &r : f->hl()->formats(at.line)) {
-            const int role = r.format.intProperty(TokyoTheme::RoleProperty);
+        for (const Highlighter::Span &r : f->hl()->spans(at.line)) {
+            const int role = r.role;
             const bool prose = role == TokyoTheme::Comment || role == TokyoTheme::Documentation || role == TokyoTheme::CommentVar || role == TokyoTheme::Annotation
                 || role == TokyoTheme::String || role == TokyoTheme::SpecialString || role == TokyoTheme::Char;
             if (prose && r.start < at.col && at.col <= r.start + r.length) return out;

@@ -3,6 +3,7 @@
 #include <QHash>
 #include <QLockFile>
 #include <QObject>
+#include <QTimer>
 #include <memory>
 #include <QVariant>
 #include <QVector>
@@ -24,6 +25,7 @@ class LanguageService;
 class Prefs;
 class ColorScheme;
 class FilePicker;
+class GitClone;
 
 // The open folder, the open files and the editor groups (up to 3, side by side).
 class Workspace : public QObject {
@@ -39,6 +41,9 @@ class Workspace : public QObject {
     Q_PROPERTY(QObject *blame READ blame CONSTANT)
     Q_PROPERTY(QObject *gitLog READ gitLog CONSTANT)
     Q_PROPERTY(QObject *picker READ picker CONSTANT)
+    Q_PROPERTY(QObject *cloner READ cloner CONSTANT)
+    // The folders opened last, without the one that's open: [{path, name, where}].
+    Q_PROPERTY(QVariantList recentFolders READ recentFolders NOTIFY recentFoldersChanged)
     Q_PROPERTY(QObject *lang READ lang CONSTANT)
     Q_PROPERTY(QVariantList groups READ groupsVariant NOTIFY groupsChanged)
     Q_PROPERTY(int groupCount READ groupCount NOTIFY groupsChanged)
@@ -65,6 +70,8 @@ public:
     QObject *gitLog() const;
     QObject *lang() const;
     QObject *picker() const;
+    QObject *cloner() const;
+    QVariantList recentFolders() const;
     Prefs *prefs() const { return m_prefs; }
     ColorScheme *colorScheme() const { return m_colors; }
     LanguageService *languageService() const { return m_lang; }
@@ -81,7 +88,7 @@ public:
     QObject *currentFileObject() const;
     QString notice() const { return m_notice; }
 
-    Q_INVOKABLE void openFolder(const QString &pathOrUrl);
+    Q_INVOKABLE void openFolder(const QString &pathOrUrl, bool remember = true);   // among the recent ones
     Q_INVOKABLE void openFromCommandLine(const QString &arg);
     Q_INVOKABLE QString lastFolder() const;
     Q_INVOKABLE bool openFile(const QString &pathOrUrl, bool preview = false, int group = -1);
@@ -176,6 +183,7 @@ signals:
     void noticeChanged();
     void gitChanged();
     void sessionRestored();
+    void recentFoldersChanged();
 
 private:
     EditorGroup *createGroup(int at);
@@ -212,6 +220,9 @@ private:
     bool heldByTab(const QString &path, const QString &except = {});
     void diskChanged();
     FilePicker *m_picker;
+    GitClone *m_cloner;
+    static QStringList storedFolders();
+    QTimer m_trim;   // gives memory back to the system some time after files were closed
 
     Prefs *m_prefs;
     ColorScheme *m_colors;

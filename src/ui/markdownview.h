@@ -1,7 +1,7 @@
 #pragma once
 #include <QHash>
 #include <QPointer>
-#include <QQuickPaintedItem>
+#include "painteditem.h"
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextFrame>
@@ -14,7 +14,7 @@ class QTextTable;
 class Document;
 
 // A Markdown document the way it reads. Follows the text of a Document as it's written.
-class MarkdownView : public QQuickPaintedItem {
+class MarkdownView : public PaintedItem {
     Q_OBJECT
     Q_PROPERTY(QObject *document READ documentObject WRITE setDocumentObject NOTIFY documentChanged)
     Q_PROPERTY(bool active READ isActive WRITE setActive NOTIFY activeChanged)   // off: no work is done

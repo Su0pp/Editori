@@ -11,7 +11,7 @@ class FilePicker : public QObject {
 public:
     explicit FilePicker(QObject *parent = nullptr);
 
-    // kind: "folder", "file" or "save". A new request replaces one still open.
+    // kind: "folder", "clone" (a folder to clone into), "file" or "save". A new request replaces one still open.
     Q_INVOKABLE void open(const QString &kind, const QString &title, const QString &folder, const QString &name = {});
 
 signals:

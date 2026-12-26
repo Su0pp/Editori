@@ -47,7 +47,7 @@ void FilePicker::open(const QString &kind, const QString &title, const QString &
     listen(QStringLiteral("/org/freedesktop/portal/desktop/request/%1/%2").arg(sender, token));
 
     QVariantMap options{{QStringLiteral("handle_token"), token}, {QStringLiteral("modal"), true}};
-    if (kind == QLatin1String("folder")) options.insert(QStringLiteral("directory"), true);
+    if (kind == QLatin1String("folder") || kind == QLatin1String("clone")) options.insert(QStringLiteral("directory"), true);
     if (!folder.isEmpty()) options.insert(QStringLiteral("current_folder"), QFile::encodeName(folder) + '\0');
     if (kind == QLatin1String("save") && !name.isEmpty()) options.insert(QStringLiteral("current_name"), name);
     QDBusMessage call = QDBusMessage::createMethodCall(kService, QStringLiteral("/org/freedesktop/portal/desktop"),

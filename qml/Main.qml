@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import QtQuick.Dialogs
 import Editori.Core
 
 ApplicationWindow {
@@ -322,6 +321,7 @@ ApplicationWindow {
         { id: "snippets.edit-language", title: "Snippets: Edit Snippets for This Language", keys: [], where: "app", run: () => Workspace.editSnippets(false) },
         { id: "snippets.edit-all", title: "Snippets: Edit Snippets for All Languages", keys: [], where: "app", run: () => Workspace.editSnippets(true) },
         { id: "view.show-source-control", title: "View: Show Source Control", keys: ["Ctrl+Shift+G"], where: "all", run: () => showGit() },
+        { id: "git.clone-repository", title: "Git: Clone Repository…", keys: [], where: "app", run: () => cloneDialog.show() },
         { id: "git.commit", title: "Git: Commit", keys: [], where: "all", run: () => showGit() },
         { id: "git.open-changes", title: "Git: Open Changes (current file)", keys: [], where: "all", run: () => openCurrentChanges() },
         { id: "git.stage-all-changes", title: "Git: Stage All Changes", keys: [], where: "all", run: () => Workspace.git.stageAll() },
@@ -461,41 +461,31 @@ ApplicationWindow {
     }
     Connections {
         target: Workspace.picker
-        function onPicked(kind, path) {
-            if (kind === "folder") win.openFolder(path)
-            else if (kind === "file") Workspace.openFile(path, false)
-            else win.finishSaveAs(path)
-        }
+        function onPicked(kind, path) { win.picked(kind, path) }
         function onCancelled(kind) { if (kind === "save") win.finishSaveAs("") }
         function onUnavailable(kind) {
-            if (kind === "folder") folderDialog.open()
-            else if (kind === "file") openDialog.open()
-            else {
-                saveDialog.currentFile = win.saveAsTarget && !win.saveAsTarget.isUntitled ? "file://" + win.saveAsTarget.path : ""
-                saveDialog.open()
-            }
+            ownDialogs.source = "OwnDialogs.qml"
+            ownDialogs.item.show(kind, kind === "save" && win.saveAsTarget && !win.saveAsTarget.isUntitled ? win.saveAsTarget.path : "")
         }
     }
-    FileDialog {
-        id: openDialog
-        title: "Open file"
-        currentFolder: Workspace.rootPath !== "" ? "file://" + Workspace.rootPath : ""
-        onAccepted: Workspace.openFile(selectedFile.toString(), false)
+    function picked(kind, path) {
+        if (kind === "folder") openFolder(path)
+        else if (kind === "file") Workspace.openFile(path, false)
+        else if (kind === "clone") cloneDialog.setPlace(path)
+        else finishSaveAs(path)
     }
-    FolderDialog {
-        id: folderDialog
-        title: "Open folder"
-        onAccepted: win.openFolder(selectedFolder)
-    }
-    FileDialog {
-        id: saveDialog
-        title: "Save as"
-        fileMode: FileDialog.SaveFile
-        currentFolder: Workspace.rootPath !== "" ? "file://" + Workspace.rootPath : ""
-        onAccepted: win.finishSaveAs(selectedFile.toString())
-        onRejected: win.finishSaveAs("")
+    Loader { id: ownDialogs }   // Qt's dialogs, for desktops without a file picker: rarely needed, and slow to load
+    Connections {
+        target: ownDialogs.item
+        function onPicked(kind, path) { win.picked(kind, path) }
+        function onCancelled(kind) { if (kind === "save") win.finishSaveAs("") }
     }
 
+    CloneDialog {
+        id: cloneDialog
+        onCloned: (path) => win.openFolder(path)
+        onClosed: Qt.callLater(win.focusActive)
+    }
     UnsavedDialog {
         id: unsaved
         property var onSave: null
@@ -586,6 +576,8 @@ ApplicationWindow {
                     }
                     onCloseRequested: (g, i) => win.closeTab(g, i)
                     onSplitRequested: Workspace.splitRight()
+                    onCommandRequested: (id) => win.commands.find(c => c.id === id).run()
+                    onFolderChosen: (path) => win.openFolder(path)
                     onLinkRequested: (kind, target, line) => win.followLink(kind, target, line)
                 }
             }
