@@ -1,8 +1,8 @@
 #pragma once
 #include <QHash>
-#include <QHash>
 #include <QLockFile>
 #include <QObject>
+#include <QPoint>
 #include <QTimer>
 #include <memory>
 #include <QVariant>
@@ -90,6 +90,9 @@ public:
 
     Q_INVOKABLE void openFolder(const QString &pathOrUrl, bool remember = true);   // among the recent ones
     Q_INVOKABLE void openFromCommandLine(const QString &arg);
+    // Where to put the caret in the file opened that way: line in x, column in y, from 1; 0 = nowhere
+    void setStartPlace(int line, int column) { m_startPlace = QPoint(line, column); }
+    Q_INVOKABLE QPoint startPlace() const { return m_startPlace; }
     Q_INVOKABLE QString lastFolder() const;
     Q_INVOKABLE bool openFile(const QString &pathOrUrl, bool preview = false, int group = -1);
     Q_INVOKABLE void newFile();
@@ -229,6 +232,7 @@ private:
     QVariantMap m_sessionUi;
     QHash<QString, QVariantMap> m_views;   // "group|path" -> where a restored tab was
     QByteArray m_lastSession;
+    QPoint m_startPlace;
     bool m_sessionActive = false;   // false when only a file was opened: its folder's session is left alone
     FileTreeModel *m_tree;
     FileIndex *m_index;

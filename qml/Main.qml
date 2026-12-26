@@ -699,5 +699,7 @@ ApplicationWindow {
         KeyMap.setCommands(commands.map(c => ({ id: c.id, title: c.title, keys: c.keys, where: c.where })))
         applySessionUi()
         Qt.callLater(focusActive)
+        const at = Workspace.startPlace()
+        if (at.x > 0) Qt.callLater(() => { if (activeView) activeView.selectRange(at.x - 1, Math.max(0, at.y - 1), 0) })
     }
 }

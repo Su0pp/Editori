@@ -1,5 +1,6 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
+#include <QRegularExpression>
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -41,10 +42,22 @@ int main(int argc, char *argv[])
     qmlRegisterSingletonInstance("Editori.Core", 1, 0, "KeyMap", new KeyMap(workspace));
     qmlRegisterSingletonInstance("Editori.Core", 1, 0, "Workspace", workspace);
 
-    const QStringList args = app.arguments();
+    QStringList args = app.arguments();
+    // --line 42 or --line 42:7, before or after the file
+    int line = 0, column = 0;
+    if (const qsizetype at = args.indexOf(QStringLiteral("--line")); at > 0) {
+        args.removeAt(at);
+        static const QRegularExpression place(QStringLiteral("^(\\d+)(?::(\\d+))?$"));
+        if (const auto m = place.match(args.value(at)); m.hasMatch()) {
+            line = m.captured(1).toInt();
+            column = m.captured(2).toInt();
+            args.removeAt(at);
+        }
+    }
     if (args.size() > 1) {
         workspace->openFromCommandLine(args.at(1));
         if (QFileInfo(args.at(1)).isDir()) workspace->restoreSession();   // a file on its own opens alone
+        else workspace->setStartPlace(line, column);
     } else if (!workspace->lastFolder().isEmpty()) {
         workspace->openFolder(workspace->lastFolder());
         workspace->restoreSession();

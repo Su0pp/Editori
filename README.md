@@ -225,6 +225,7 @@ Run it straight from the build folder:
 ./build/editori                 # reopens the last folder
 ./build/editori ~/projects/foo  # open a folder
 ./build/editori src/main.cpp    # open a file (its folder becomes the project)
+./build/editori src/main.cpp --line 42:7  # ...at line 42, column 7
 ```
 
 ### Installing
