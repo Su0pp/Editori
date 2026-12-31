@@ -190,6 +190,10 @@ sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-declarative-
     qml6-module-qtquick-templates
 ```
 
+### NixOS
+
+Nothing to install by hand: see [NixOS](#nixos-1) under *Building from source*.
+
 ### Language servers
 
 These are optional. For each language, Editori starts the first one it finds in your `PATH` (or in `~/.local/bin`,
@@ -237,12 +241,64 @@ sudo cmake --install build      # installs to /usr/local by default
 This installs the `editori` binary and a desktop entry, so Editori shows up in your app launcher.
 Use `-DCMAKE_INSTALL_PREFIX=/usr` at configure time to install under `/usr` instead.
 
+### NixOS
+
+Add Editori to your system's `flake.nix`. The address is that of the archive, since Nix can't read this repository's
+SHA-256 git history, so `github:Su0pp/editori` doesn't work:
+
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    editori.url = "https://github.com/Su0pp/editori/archive/refs/heads/main.tar.gz";
+    editori.inputs.nixpkgs.follows = "nixpkgs";
+  };
+
+  outputs = { nixpkgs, editori, ... }: {
+    nixosConfigurations.my-computer = nixpkgs.lib.nixosSystem {
+      modules = [
+        ./configuration.nix
+        ({ pkgs, ... }: {
+          environment.systemPackages = [
+            editori.packages.${pkgs.stdenv.hostPlatform.system}.default
+            pkgs.git
+            # the language servers you want, for example:
+            pkgs.nixd
+            pkgs.clang-tools # clangd
+            pkgs.qt6.qtdeclarative # qmlls
+          ];
+          fonts.packages = [ pkgs.nerd-fonts.jetbrains-mono pkgs.inter ];
+        })
+      ];
+    };
+  };
+}
+```
+
+After `sudo nixos-rebuild switch` it's in your app launcher. `nix flake update editori` and another rebuild bring a
+newer version. Run the update too if Nix says that the hash of the archive doesn't match, which happens after the
+repository has changed.
+
+To try it without installing:
+
+```sh
+nix run https://github.com/Su0pp/editori/archive/refs/heads/main.tar.gz
+```
+
+For projects with their own development shell, start Editori from it (`nix develop`, then `editori .`). Its language
+servers, tasks and terminals then have the project's compilers and libraries.
+
+To work on Editori itself, `nix develop path:.` in a clone gives a shell with everything for the CMake commands above,
+and `nix build path:.` builds the package. A build made with CMake only runs from that shell, as Nix keeps the parts of
+Qt in separate places.
+
 ### Build options
 
 | Option | Default | Description |
 |---|---|---|
 | `EDITORI_TESTS` | `ON` | Build the Qt Test unit tests |
 | `CMAKE_BUILD_TYPE` | none | Use `Release` for daily use, `Debug` for development |
+| `EDITORI_QT_PLUGINS`, `EDITORI_QML_MODULES` | none | Extra folders to look for Qt plugins and QML modules in, with a `:` between them. Used by the Nix package |
 
 ## File picker
 
@@ -391,6 +447,7 @@ qml/        the user interface (Qt Quick)
 tests/      Qt Test unit tests
 third_party/ md4c, the Markdown parser (MIT)
 data/       desktop entry, icon, built-in snippets
+nix/        the package for Nix, used by flake.nix
 ```
 
 ## Contributing

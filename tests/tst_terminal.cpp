@@ -1,4 +1,5 @@
 #include <QtTest>
+#include <QTemporaryDir>
 #include "terminalsession.h"
 #include "terminallist.h"
 #include "terminalview.h"
@@ -17,6 +18,26 @@ static TerminalSession *run(const QString &script, int cols = 40, int rows = 10)
 class TstTerminal : public QObject {
     Q_OBJECT
 private slots:
+    void shellFromAnotherSystem() {   // settings that name a place this system doesn't have
+        TerminalSession s;
+        QVERIFY(s.startShell(QDir::tempPath(), "/nowhere/bin/bash -c 'printf ok; sleep 5'"));
+        QCOMPARE(s.title(), QString("bash"));
+        QTRY_COMPARE(s.cell(0, 0).text, QString("o"));   // closing it before it has started is another matter
+        QTemporaryDir dir;   // otherwise the login shell: here one that says so
+        QFile login(dir.filePath("myshell"));
+        QVERIFY(login.open(QIODevice::WriteOnly));
+        login.write("#!/bin/sh\nprintf ok\nsleep 5\n");
+        login.close();
+        login.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        const QByteArray before = qgetenv("SHELL");
+        qputenv("SHELL", login.fileName().toLocal8Bit());
+        TerminalSession none;
+        const bool started = none.startShell(QDir::tempPath(), "/nowhere/bin/no-such-shell");
+        qputenv("SHELL", before);
+        QVERIFY(started);
+        QCOMPARE(none.title(), QString("myshell"));
+        QTRY_COMPARE(none.cell(0, 0).text, QString("o"));
+    }
     void printsOutput() {
         QScopedPointer<TerminalSession> s(run("printf hello; sleep 1"));
         QTRY_COMPARE(s->lineText(0), QString("hello"));

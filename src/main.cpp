@@ -19,9 +19,19 @@
 #include "colorscheme.h"
 #include <QFileInfo>
 #include <QFontDatabase>
+#include <cstdio>
+
+// Folders given when building, with a ':' between them; most systems need none.
+static QStringList builtInPaths(const char *paths) { return QString::fromUtf8(paths).split(QLatin1Char(':'), Qt::SkipEmptyParts); }
 
 int main(int argc, char *argv[])
 {
+    if (argc == 2 && !qstrcmp(argv[1], "--version")) {   // needs no screen
+        std::puts("editori " EDITORI_VERSION);
+        return 0;
+    }
+    const QStringList plugins = builtInPaths(EDITORI_QT_PLUGINS);
+    for (const QString &path : plugins) QCoreApplication::addLibraryPath(path);
     QGuiApplication app(argc, argv);
     QGuiApplication::setOrganizationName(QStringLiteral("Editori"));
     QGuiApplication::setApplicationName(QStringLiteral("Editori"));
@@ -64,6 +74,8 @@ int main(int argc, char *argv[])
     }
 
     QQmlApplicationEngine engine;
+    const QStringList modules = builtInPaths(EDITORI_QML_MODULES);
+    for (const QString &path : modules) engine.addImportPath(path);
     engine.load(QUrl(QStringLiteral("qrc:/qml/Main.qml")));
     if (engine.rootObjects().isEmpty()) return 1;
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Editori VERSION 1.7.1 LANGUAGES C CXX)
+project(Editori VERSION 1.7.2 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -50,6 +50,11 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/src/main.cpp)
   file(GLOB SNIPPET_FILES RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS data/snippets/*.json)
   qt_add_resources(editori "editori_qml" PREFIX "/" FILES ${QML_FILES} ${SNIPPET_FILES} qml/qmldir data/editori.svg data/checker.png)
   target_compile_definitions(editori PRIVATE EDITORI_VERSION="${PROJECT_VERSION}")
+  # For systems that keep the parts of Qt in separate places, such as NixOS (see nix/package.nix): folders with
+  # a ':' between them. Setting QT_PLUGIN_PATH and the like would reach every program run from Editori too.
+  set(EDITORI_QT_PLUGINS "" CACHE STRING "Extra folders with Qt plugins")
+  set(EDITORI_QML_MODULES "" CACHE STRING "Extra folders with QML modules")
+  target_compile_definitions(editori PRIVATE EDITORI_QT_PLUGINS="${EDITORI_QT_PLUGINS}" EDITORI_QML_MODULES="${EDITORI_QML_MODULES}")
   target_include_directories(editori PRIVATE src/ui src/app)
   target_link_libraries(editori PRIVATE editoriapp editoriui Qt6::Quick Qt6::QuickControls2 Qt6::Svg)
   install(TARGETS editori RUNTIME DESTINATION bin)

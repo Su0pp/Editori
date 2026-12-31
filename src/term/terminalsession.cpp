@@ -130,7 +130,10 @@ bool TerminalSession::startShell(const QString &cwd, const QString &command)
     const QString dir = QFileInfo(cwd).isDir() ? cwd : QDir::homePath();
     QStringList custom = QProcess::splitCommand(command);
     if (!custom.isEmpty()) {
-        const QString exe = QStandardPaths::findExecutable(custom.takeFirst());
+        const QString wanted = custom.takeFirst();
+        QString exe = QStandardPaths::findExecutable(wanted);
+        // "/usr/bin/fish" from another system's settings: it may be somewhere else here
+        if (exe.isEmpty()) exe = QStandardPaths::findExecutable(QFileInfo(wanted).fileName());
         if (!exe.isEmpty()) {   // otherwise fall back to the login shell
             m_title = QFileInfo(exe).fileName();
             emit titleChanged();

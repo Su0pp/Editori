@@ -208,9 +208,9 @@ private slots:
     void scanFindsTheSameFiles() {
         QTemporaryDir d;
         for (const char *f : {"a.txt", "sub/b.txt", "sub/.hidden/c", "node_modules/x", "build-debug/y", "ä/ö.txt"}) put(d.filePath(f), "x");
-        ::symlink("a.txt", d.filePath("link.txt").toUtf8().constData());
-        ::symlink(".", d.filePath("loop").toUtf8().constData());
-        ::symlink("nowhere", d.filePath("broken").toUtf8().constData());
+        QCOMPARE(::symlink("a.txt", d.filePath("link.txt").toUtf8().constData()), 0);
+        QCOMPARE(::symlink(".", d.filePath("loop").toUtf8().constData()), 0);
+        QCOMPARE(::symlink("nowhere", d.filePath("broken").toUtf8().constData()), 0);
         ::mkfifo(d.filePath("pipe").toUtf8().constData(), 0600);
         QCOMPARE(FileIndex::scan(d.path()), QStringList({"a.txt", "link.txt", "sub/.hidden/c", "sub/b.txt", "ä/ö.txt"}));
     }
