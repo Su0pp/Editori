@@ -5,6 +5,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# The checks only read the code.
+permissions:
+  contents: read
+
 jobs:
   build:
     name: ${{ matrix.name }}
